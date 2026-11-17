@@ -576,15 +576,9 @@ document.addEventListener('DOMContentLoaded', function () {
                             cancelButtonText: 'Cerrar'
                         }).then((result) => {
                             if (result.isConfirmed) {
-                                // Simular click en botón de renovación para abrir modal unificado
-                                const btnRenovacion = document.querySelector('.btn-abrir-modal-renovacion');
-                                if (btnRenovacion) {
-                                    btnRenovacion.dataset.rentaId = rentaId;
-                                    btnRenovacion.click();
-                                } else {
-                                    // Si no hay botón visible, trigger el modal directamente
-                                    window.abrirModalRenovacion(rentaId, 'parcial');
-                                }
+                                // Abrir el modal unificado directamente en modo 'parcial':
+                                // viene de una entrada parcial, debe precargar solo lo pendiente.
+                                window.abrirModalRenovacion(rentaId, 'parcial');
                             } else {
                                 window.location.reload();
                             }

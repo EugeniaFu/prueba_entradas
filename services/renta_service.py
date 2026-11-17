@@ -933,10 +933,14 @@ class RentasService:
             descripcion_extra = ""
 
             if es_renovacion:
-                # Buscar la renta inmediatamente anterior dentro de la cadena (por id)
+                # Buscar la renta inmediatamente anterior dentro de la cadena (por id).
+                # Se excluyen las ya canceladas: si una renovación anterior en la misma
+                # cadena fue cancelada, no es un candidato válido para reactivar -- hay
+                # que seguir subiendo hasta encontrar una renta viva (o la raíz).
                 cursor.execute("""
                     SELECT id FROM rentas
                     WHERE (id = %s OR renta_asociada_id = %s) AND id < %s
+                      AND LOWER(TRIM(estado_renta)) != 'cancelada'
                     ORDER BY id DESC LIMIT 1
                 """, (padre_real_id, padre_real_id, renta_id))
                 anterior = cursor.fetchone()
