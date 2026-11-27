@@ -34,6 +34,21 @@
             <i class="bi bi-plus-circle"></i> Nuevo empleado
         </a>
     </div>
+
+    <!-- Navegación entre Empleados y Choferes -->
+    <div class="d-flex flex-wrap align-items-center mb-3 gap-2">
+        <div class="btn-group" role="group">
+            <a href="{{ url_for('empleados.empleados') }}" class="btn btn-tab active">
+                <i class="bi bi-person-badge me-1"></i>Empleados
+            </a>
+            {% if 'ver_choferes' in session.get('permisos', []) %}
+            <a href="{{ url_for('choferes.choferes') }}" class="btn btn-tab">
+                <i class="bi bi-truck me-1"></i>Choferes
+            </a>
+            {% endif %}
+        </div>
+    </div>
+
     <!-- Filtros y buscador -->
     <form method="get" class="d-flex flex-wrap align-items-center mb-3 gap-2">
         <input type="text" class="search-clientes-box" name="busqueda" placeholder="Buscar empleado..."

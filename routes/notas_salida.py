@@ -161,12 +161,12 @@ def listar_cargadores():
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
     cursor.execute("""
-        SELECT u.id, CONCAT(u.nombre, ' ', u.apellido1, ' ', u.apellido2) AS nombre_completo,
+        SELECT ch.id, ch.nombre_completo,
                s.nombre AS sucursal_nombre
-        FROM usuarios u
-        LEFT JOIN sucursales s ON u.sucursal_id = s.id
-        WHERE u.rol_id = 4 AND u.estado = 'activo'
-        ORDER BY u.nombre, u.apellido1
+        FROM choferes ch
+        LEFT JOIN sucursales s ON ch.id_sucursal = s.id
+        WHERE ch.activo = 1
+        ORDER BY ch.nombre_completo
     """)
     cargadores = cursor.fetchall()
     cursor.close()
@@ -347,12 +347,12 @@ def generar_pdf_nota_salida(nota_salida_id):
                    c.codigo_cliente, c.telefono, c.calle, c.numero_exterior,
                    c.numero_interior, c.entre_calles, c.colonia, c.codigo_postal,
                    s.plantilla_renta,
-                   CONCAT(uc.nombre, ' ', uc.apellido1, ' ', uc.apellido2) AS chofer_nombre
+                   uc.nombre_completo AS chofer_nombre
             FROM notas_salida ns
             JOIN rentas r ON ns.renta_id = r.id
             JOIN clientes c ON r.cliente_id = c.id
             JOIN sucursales s ON r.id_sucursal = s.id
-            LEFT JOIN usuarios uc ON ns.chofer_entrega_id = uc.id
+            LEFT JOIN choferes uc ON ns.chofer_entrega_id = uc.id
             WHERE ns.id = %s
         """, (nota_salida_id,))
         nota = cursor.fetchone()

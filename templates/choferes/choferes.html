@@ -1,0 +1,175 @@
+{% extends 'base.html' %}
+
+{% block title %}Gestión de Choferes{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/clientes.css') }}">
+{% endblock %}
+
+{% block content %}
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% if messages %}
+    {% for category, message in messages %}
+      <div class="alert alert-{{ category }} alert-dismissible fade show mt-3" role="alert">
+        {{ message }}
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></button>
+      </div>
+    {% endfor %}
+    <script>
+      setTimeout(() => {
+        document.querySelectorAll('.alert').forEach(alert => {
+          const bsAlert = bootstrap.Alert.getOrCreateInstance(alert);
+          bsAlert.close();
+        });
+      }, 3000);
+    </script>
+  {% endif %}
+{% endwith %}
+
+<div class="clientes-box-container">
+    <div class="clientes-section-header">
+        <h2 class="clientes-section-title"><i class="bi bi-truck"></i> Gestión de Choferes</h2>
+        <a href="#" class="btn btn-clientes-main" data-bs-toggle="modal" data-bs-target="#modalNuevoChofer">
+            <i class="bi bi-plus-circle"></i> Nuevo chofer
+        </a>
+    </div>
+
+    <!-- Navegación entre Empleados y Choferes -->
+    <div class="d-flex flex-wrap align-items-center mb-3 gap-2">
+        <div class="btn-group" role="group">
+            {% if 'ver_empleados' in session.get('permisos', []) %}
+            <a href="{{ url_for('empleados.empleados') }}" class="btn btn-tab">
+                <i class="bi bi-person-badge me-1"></i>Empleados
+            </a>
+            {% endif %}
+            <a href="{{ url_for('choferes.choferes') }}" class="btn btn-tab active">
+                <i class="bi bi-truck me-1"></i>Choferes
+            </a>
+        </div>
+    </div>
+
+    <div class="table-responsive">
+        <table class="table table-clientes align-middle" style="border-spacing:0 2px;">
+            <thead>
+                <tr>
+                    <th>Nombre</th>
+                    <th>Sucursal asignada</th>
+                    <th>Estado</th>
+                    <th>Acciones</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for chofer in choferes %}
+                <tr style="height:38px;">
+                    <td>{{ chofer.nombre_completo }}</td>
+                    <td>{{ chofer.sucursal }}</td>
+                    <td>
+                        {% if chofer.activo %}
+                        <span class="badge badge-clientes bg-success">Activo</span>
+                        {% else %}
+                        <span class="badge badge-clientes bg-secondary">Inactivo</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        <div class="d-flex flex-row gap-1 justify-content-center align-items-center">
+                            <a href="#" class="btn btn-square btn-outline-warning action-btn-inventario p-0 d-flex align-items-center justify-content-center" style="width:36px;height:36px;min-width:36px;min-height:36px;" title="Editar" data-bs-toggle="modal" data-bs-target="#modalEditarChofer{{ chofer.id }}">
+                                <i class="bi bi-pencil"></i>
+                            </a>
+                            {% if chofer.activo %}
+                            <a href="{{ url_for('choferes.baja_chofer', id=chofer.id) }}" class="btn btn-square btn-outline-danger action-btn-inventario p-0 d-flex align-items-center justify-content-center" style="width:36px;height:36px;min-width:36px;min-height:36px;" title="Dar de baja">
+                                <i class="bi bi-person-dash"></i>
+                            </a>
+                            {% else %}
+                            <a href="{{ url_for('choferes.alta_chofer', id=chofer.id) }}" class="btn btn-square btn-outline-success action-btn-inventario p-0 d-flex align-items-center justify-content-center" style="width:36px;height:36px;min-width:36px;min-height:36px;" title="Reactivar">
+                                <i class="bi bi-person-check"></i>
+                            </a>
+                            {% endif %}
+                        </div>
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="4" class="text-center text-muted">No hay choferes registrados.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Modal: Nuevo Chofer -->
+<div class="modal fade" id="modalNuevoChofer" tabindex="-1" aria-labelledby="modalNuevoChoferLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <form method="post" action="{{ url_for('choferes.nuevo_chofer') }}">
+            <div class="modal-content">
+                <div class="modal-header" style="background: #23395d; color: #fff;">
+                    <h5 class="modal-title" id="modalNuevoChoferLabel"><i class="bi bi-person-plus"></i> Nuevo Chofer</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label">Nombre completo</label>
+                        <input type="text" class="form-control" name="nombre_completo" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Sucursal asignada</label>
+                        <select class="form-select" name="id_sucursal" required>
+                            <option value="">-- Seleccionar --</option>
+                            {% for sucursal in sucursales %}
+                            <option value="{{ sucursal.id }}">{{ sucursal.nombre }}</option>
+                            {% endfor %}
+                        </select>
+                        <small class="text-muted">Cualquier otra sucursal puede seleccionarlo igual en sus notas; esto solo es la sucursal de referencia.</small>
+                    </div>
+                </div>
+                <div class="modal-footer modal-footer-azul">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">
+                        <i class="bi bi-x-circle"></i> Cancelar
+                    </button>
+                    <button type="submit" class="btn btn-clientes-main">
+                        <i class="bi bi-person-plus"></i> Guardar
+                    </button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+
+{% for chofer in choferes %}
+<!-- Modal: Editar Chofer -->
+<div class="modal fade" id="modalEditarChofer{{ chofer.id }}" tabindex="-1" aria-labelledby="modalEditarChoferLabel{{ chofer.id }}" aria-hidden="true">
+    <div class="modal-dialog">
+        <form method="post" action="{{ url_for('choferes.editar_chofer', id=chofer.id) }}">
+            <div class="modal-content">
+                <div class="modal-header" style="background: #23395d; color: #fff;">
+                    <h5 class="modal-title" id="modalEditarChoferLabel{{ chofer.id }}"><i class="bi bi-pencil"></i> Editar Chofer</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label">Nombre completo</label>
+                        <input type="text" class="form-control" name="nombre_completo" value="{{ chofer.nombre_completo }}" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Sucursal asignada</label>
+                        <select class="form-select" name="id_sucursal" required>
+                            {% for sucursal in sucursales %}
+                            <option value="{{ sucursal.id }}" {% if sucursal.id == chofer.id_sucursal %}selected{% endif %}>{{ sucursal.nombre }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                </div>
+                <div class="modal-footer modal-footer-azul">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">
+                        <i class="bi bi-x-circle"></i> Cancelar
+                    </button>
+                    <button type="submit" class="btn btn-clientes-main">
+                        <i class="bi bi-check2-circle"></i> Guardar Cambios
+                    </button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+{% endfor %}
+
+{% endblock %}

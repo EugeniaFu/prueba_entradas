@@ -32,12 +32,12 @@ def listar_cargadores():
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
     cursor.execute("""
-        SELECT u.id, CONCAT(u.nombre, ' ', u.apellido1, ' ', u.apellido2) AS nombre_completo,
+        SELECT ch.id, ch.nombre_completo,
                s.nombre AS sucursal_nombre
-        FROM usuarios u
-        LEFT JOIN sucursales s ON u.sucursal_id = s.id
-        WHERE u.rol_id = 4 AND u.estado = 'activo'
-        ORDER BY u.nombre, u.apellido1
+        FROM choferes ch
+        LEFT JOIN sucursales s ON ch.id_sucursal = s.id
+        WHERE ch.activo = 1
+        ORDER BY ch.nombre_completo
     """)
     cargadores = cursor.fetchall()
     cursor.close()
@@ -879,14 +879,14 @@ def generar_pdf_nota_entrada(nota_entrada_id):
                c.codigo_cliente, c.telefono, c.calle, c.numero_exterior,
                c.numero_interior, c.entre_calles, c.colonia, c.codigo_postal,
                s.plantilla_renta,
-               CONCAT(uc.nombre, ' ', uc.apellido1, ' ', uc.apellido2) AS chofer_nombre,
+               uc.nombre_completo AS chofer_nombre,
                ne.usuario_id AS creador_id,
                CONCAT(uo.nombre, ' ', uo.apellido1, ' ', uo.apellido2) AS creador_nombre
         FROM notas_entrada ne
         JOIN rentas r ON ne.renta_id = r.id
         JOIN clientes c ON r.cliente_id = c.id
         JOIN sucursales s ON r.id_sucursal = s.id
-        LEFT JOIN usuarios uc ON ne.chofer_recoleccion_id = uc.id
+        LEFT JOIN choferes uc ON ne.chofer_recoleccion_id = uc.id
         LEFT JOIN usuarios uo ON ne.usuario_id = uo.id
         WHERE ne.id = %s
     """, (nota_entrada_id,))
@@ -1227,10 +1227,10 @@ def _generar_pdf_nota_entrada_multiple(rentas_consolidadas):
         SELECT ne.folio, ne.fecha_entrada_real, ne.observaciones, ne.usuario_id AS creador_id,
                ne.requiere_traslado_extra, ne.costo_traslado_extra,
                CONCAT(uo.nombre, ' ', uo.apellido1, ' ', uo.apellido2) AS creador_nombre,
-               CONCAT(uc.nombre, ' ', uc.apellido1, ' ', uc.apellido2) AS chofer_recoleccion_nombre
+               uc.nombre_completo AS chofer_recoleccion_nombre
         FROM notas_entrada ne
         LEFT JOIN usuarios uo ON ne.usuario_id = uo.id
-        LEFT JOIN usuarios uc ON ne.chofer_recoleccion_id = uc.id
+        LEFT JOIN choferes uc ON ne.chofer_recoleccion_id = uc.id
         WHERE ne.id = %s
     """, (primer_nota_entrada_id,))
     nota = cursor.fetchone()

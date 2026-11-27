@@ -112,6 +112,13 @@ PERMISOS_SISTEMA = [
     ('ver_estado_cuenta', 'Ver el estado de cuenta de un cliente y descargar el PDF'),
     ('consolidar_pago', 'Aplicar un pago consolidado distribuyendo entre rentas pendientes'),
     ('agregar_saldo_favor', 'Registrar saldo a favor manualmente a un cliente'),
+
+    # Módulo de Choferes
+    ('ver_choferes', 'Ver la lista de choferes'),
+    ('crear_chofer', 'Registrar un nuevo chofer'),
+    ('editar_chofer', 'Editar datos de un chofer'),
+    ('baja_chofer', 'Dar de baja a un chofer'),
+    ('alta_chofer', 'Dar de alta (reactivar) un chofer'),
 ]
 
 def inicializar_permisos():

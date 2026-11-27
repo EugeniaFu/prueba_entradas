@@ -27,6 +27,7 @@ from routes.caja import caja_bp
 from routes.reportes import reportes_bp
 from routes.sucursales import sucursales_bp
 from routes.roles import roles_bp
+from routes.choferes import choferes_bp
 from utils.permisos_sync import inicializar_permisos
 
 # Función que arma toda la aplicación
@@ -94,6 +95,7 @@ def create_app(config_name='default'):
     app.register_blueprint(reportes_bp)        # Maneja reportes y estadísticas
     app.register_blueprint(sucursales_bp)      # Maneja el CRUD de sucursales
     app.register_blueprint(roles_bp)           # Maneja el panel RBAC de Roles y Permisos
+    app.register_blueprint(choferes_bp)        # Maneja el alta/baja de choferes (solo nombre + sucursal, sin cuenta de acceso)
     
     # Página de inicio - redirige al login
     @app.route('/')
