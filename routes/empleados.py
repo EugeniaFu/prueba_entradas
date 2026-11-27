@@ -15,60 +15,63 @@ empleados_bp = Blueprint('empleados', __name__, url_prefix='/empleados')
 def empleados():
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
+    try:
+        # Filtros
+        busqueda = request.args.get('busqueda', '').strip()
+        sucursal = request.args.get('sucursal', '')
+        estado = request.args.get('estado', '')
 
-    # Filtros
-    busqueda = request.args.get('busqueda', '').strip()
-    sucursal = request.args.get('sucursal', '')
-    estado = request.args.get('estado', '')
+        query = """
+            SELECT u.id, u.nombre, u.apellido1, u.apellido2, u.correo, u.estado,
+                   COALESCE(s.nombre, 'Acceso General') AS sucursal, r.nombre AS rol, u.sucursal_id, u.rol_id
+            FROM usuarios u
+            LEFT JOIN sucursales s ON u.sucursal_id = s.id
+            LEFT JOIN roles r ON u.rol_id = r.id
+            WHERE 1=1
+        """
+        params = []
 
-    query = """
-        SELECT u.id, u.nombre, u.apellido1, u.apellido2, u.correo, u.estado,
-               COALESCE(s.nombre, 'Acceso General') AS sucursal, r.nombre AS rol, u.sucursal_id, u.rol_id
-        FROM usuarios u
-        LEFT JOIN sucursales s ON u.sucursal_id = s.id
-        LEFT JOIN roles r ON u.rol_id = r.id
-        WHERE 1=1
-    """
-    params = []
+        if busqueda:
+            query += " AND (u.nombre LIKE %s OR u.apellido1 LIKE %s OR u.apellido2 LIKE %s OR u.correo LIKE %s) "
+            like = f"%{busqueda}%"
+            params += [like, like, like, like]
+        if sucursal:
+            query += " AND u.sucursal_id = %s "
+            params.append(sucursal)
+        if estado:
+            query += " AND u.estado = %s "
+            params.append(estado)
 
-    if busqueda:
-        query += " AND (u.nombre LIKE %s OR u.apellido1 LIKE %s OR u.apellido2 LIKE %s OR u.correo LIKE %s) "
-        like = f"%{busqueda}%"
-        params += [like, like, like, like]
-    if sucursal:
-        query += " AND u.sucursal_id = %s "
-        params.append(sucursal)
-    if estado:
-        query += " AND u.estado = %s "
-        params.append(estado)
+        query += " ORDER BY u.estado DESC, u.nombre"
 
-    query += " ORDER BY u.estado DESC, u.nombre"
+        cursor.execute(query, params)
+        empleados = cursor.fetchall()
+        cursor.execute("SELECT id, nombre FROM sucursales")
+        sucursales = cursor.fetchall()
+        cursor.execute("SELECT id, nombre FROM roles")
+        roles = cursor.fetchall()
 
-    cursor.execute(query, params)
-    empleados = cursor.fetchall()
-    cursor.execute("SELECT id, nombre FROM sucursales")
-    sucursales = cursor.fetchall()
-    cursor.execute("SELECT id, nombre FROM roles")
-    roles = cursor.fetchall()
+        # ...permisos por empleado igual que antes...
+        for empleado in empleados:
+            cursor.execute("""
+                SELECT p.id, p.nombre, p.descripcion
+                FROM permisos p
+                JOIN roles_permisos rp ON p.id = rp.permiso_id
+                WHERE rp.rol_id = %s AND rp.permitido = 1
+            """, (empleado['rol_id'],))
+            permisos_rol = cursor.fetchall()
+            empleado['permisos_rol'] = permisos_rol
 
-    # ...permisos por empleado igual que antes...
-    for empleado in empleados:
-        cursor.execute("""
-            SELECT p.id, p.nombre, p.descripcion
-            FROM permisos p
-            JOIN roles_permisos rp ON p.id = rp.permiso_id
-            WHERE rp.rol_id = %s AND rp.permitido = 1
-        """, (empleado['rol_id'],))
-        permisos_rol = cursor.fetchall()
-        empleado['permisos_rol'] = permisos_rol
-
-        cursor.execute("""
-            SELECT permiso_id
-            FROM usuarios_permisos
-            WHERE usuario_id = %s AND permitido = 0
-        """, (empleado['id'],))
-        permisos_desactivados = [row['permiso_id'] for row in cursor.fetchall()]
-        empleado['permisos_desactivados'] = permisos_desactivados
+            cursor.execute("""
+                SELECT permiso_id
+                FROM usuarios_permisos
+                WHERE usuario_id = %s AND permitido = 0
+            """, (empleado['id'],))
+            permisos_desactivados = [row['permiso_id'] for row in cursor.fetchall()]
+            empleado['permisos_desactivados'] = permisos_desactivados
+    finally:
+        cursor.close()
+        conn.close()
 
     return render_template(
         'empleados/empleados.html',
@@ -97,11 +100,19 @@ def nuevo_empleado():
 
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("""
-        INSERT INTO usuarios (nombre, apellido1, apellido2, correo, password_hash, rol_id, sucursal_id, estado, requiere_cambio_password)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, 'activo', TRUE)
-    """, (nombre, apellido1, apellido2, correo, password_hash, rol_id, sucursal_id))
-    conn.commit()
+    try:
+        cursor.execute("""
+            INSERT INTO usuarios (nombre, apellido1, apellido2, correo, password_hash, rol_id, sucursal_id, estado, requiere_cambio_password)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 'activo', TRUE)
+        """, (nombre, apellido1, apellido2, correo, password_hash, rol_id, sucursal_id))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
     try:
         msg = Message(
             subject="Bienvenido a Andamios Colosio",
@@ -125,8 +136,6 @@ def nuevo_empleado():
     return redirect(url_for('empleados.empleados'))
 
 
-
-
 @empleados_bp.route('/editar/<int:id>', methods=['POST'])
 @requiere_sesion()
 @requiere_permiso('editar_empleado')
@@ -139,40 +148,65 @@ def editar_empleado(id):
     if not sucursal_id or sucursal_id == "":
         sucursal_id = None
     rol_id = request.form['rol_id']
+
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("""
-        UPDATE usuarios
-        SET nombre=%s, apellido1=%s, apellido2=%s, correo=%s, sucursal_id=%s, rol_id=%s
-        WHERE id=%s
-    """, (nombre, apellido1, apellido2, correo, sucursal_id, rol_id, id))
-    conn.commit()
+    try:
+        cursor.execute("""
+            UPDATE usuarios
+            SET nombre=%s, apellido1=%s, apellido2=%s, correo=%s, sucursal_id=%s, rol_id=%s
+            WHERE id=%s
+        """, (nombre, apellido1, apellido2, correo, sucursal_id, rol_id, id))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
     flash('Empleado actualizado correctamente.', 'success')
     return redirect(url_for('empleados.empleados'))
 
-@empleados_bp.route('/baja/<int:id>')
+
+@empleados_bp.route('/baja/<int:id>', methods=['POST'])
 @requiere_sesion()
 @requiere_permiso('baja_empleado')
 def baja_empleado(id):
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("UPDATE usuarios SET estado='inactivo' WHERE id=%s", (id,))
-    conn.commit()
+    try:
+        cursor.execute("UPDATE usuarios SET estado='inactivo' WHERE id=%s", (id,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
     flash('Empleado dado de baja.', 'warning')
     return redirect(url_for('empleados.empleados'))
 
-@empleados_bp.route('/alta/<int:id>')
+
+@empleados_bp.route('/alta/<int:id>', methods=['POST'])
 @requiere_sesion()
 @requiere_permiso('alta_empleado')
 def alta_empleado(id):
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("UPDATE usuarios SET estado='activo' WHERE id=%s", (id,))
-    conn.commit()
+    try:
+        cursor.execute("UPDATE usuarios SET estado='activo' WHERE id=%s", (id,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
+
     flash('Empleado reactivado.', 'success')
     return redirect(url_for('empleados.empleados'))
-
-
 
 
 @empleados_bp.route('/permisos/<int:id>', methods=['POST'])
@@ -181,39 +215,46 @@ def alta_empleado(id):
 def gestionar_permisos(id):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
+    try:
+        # Obtener permisos del rol del empleado
+        cursor.execute("SELECT rol_id FROM usuarios WHERE id = %s", (id,))
+        empleado = cursor.fetchone()
+        if not empleado:
+            flash('Empleado no encontrado.', 'danger')
+            return redirect(url_for('empleados.empleados'))
 
-    # Obtener permisos del rol del empleado
-    cursor.execute("SELECT rol_id FROM usuarios WHERE id = %s", (id,))
-    empleado = cursor.fetchone()
-    if not empleado:
-        flash('Empleado no encontrado.', 'danger')
-        return redirect(url_for('empleados.empleados'))
+        cursor.execute("""
+            SELECT p.id
+            FROM permisos p
+            JOIN roles_permisos rp ON p.id = rp.permiso_id
+            WHERE rp.rol_id = %s AND rp.permitido = 1
+        """, (empleado['rol_id'],))
+        permisos_rol = [row['id'] for row in cursor.fetchall()]
 
-    cursor.execute("""
-        SELECT p.id
-        FROM permisos p
-        JOIN roles_permisos rp ON p.id = rp.permiso_id
-        WHERE rp.rol_id = %s AND rp.permitido = 1
-    """, (empleado['rol_id'],))
-    permisos_rol = [row['id'] for row in cursor.fetchall()]
+        # Permisos seleccionados en el formulario (solo los del rol)
+        permisos_seleccionados = [int(key.replace('permiso_', '')) for key in request.form if key.startswith('permiso_') and int(key.replace('permiso_', '')) in permisos_rol]
 
-    # Permisos seleccionados en el formulario (solo los del rol)
-    permisos_seleccionados = [int(key.replace('permiso_', '')) for key in request.form if key.startswith('permiso_') and int(key.replace('permiso_', '')) in permisos_rol]
+        # Eliminar permisos personalizados existentes SOLO de los permisos del rol
+        if permisos_rol:
+            formato_in = ','.join(['%s'] * len(permisos_rol))
+            sql = f"DELETE FROM usuarios_permisos WHERE usuario_id = %s AND permiso_id IN ({formato_in})"
+            params = [id] + permisos_rol
+            cursor.execute(sql, params)
 
-    # Eliminar permisos personalizados existentes SOLO de los permisos del rol
-    if permisos_rol:
-        formato_in = ','.join(['%s'] * len(permisos_rol))
-        sql = f"DELETE FROM usuarios_permisos WHERE usuario_id = %s AND permiso_id IN ({formato_in})"
-        params = [id] + permisos_rol
-        cursor.execute(sql, params)
+        # Insertar nuevos permisos personalizados (solo los del rol)
+        for permiso_id in permisos_rol:
+            permitido = permiso_id in permisos_seleccionados
+            cursor.execute(
+                "INSERT INTO usuarios_permisos (usuario_id, permiso_id, permitido) VALUES (%s, %s, %s)",
+                (id, permiso_id, permitido)
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
 
-    # Insertar nuevos permisos personalizados (solo los del rol)
-    for permiso_id in permisos_rol:
-        permitido = permiso_id in permisos_seleccionados
-        cursor.execute(
-            "INSERT INTO usuarios_permisos (usuario_id, permiso_id, permitido) VALUES (%s, %s, %s)",
-            (id, permiso_id, permitido)
-        )
-    conn.commit()
     flash('Permisos actualizados correctamente.', 'success')
     return redirect(url_for('empleados.empleados'))

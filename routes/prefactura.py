@@ -59,25 +59,26 @@ prefactura_bp = Blueprint('prefactura', __name__, url_prefix='/prefactura')
 def obtener_prefactura(renta_id):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    
-    # Obtener detalle de productos con precios históricos (ya guardados en renta_detalle)
-    cursor.execute("""
-        SELECT p.nombre, d.cantidad, d.dias_renta, d.costo_unitario, d.subtotal
-        FROM renta_detalle d
-        JOIN productos p ON d.id_producto = p.id_producto
-        WHERE d.renta_id = %s
-    """, (renta_id,))
-    detalle = cursor.fetchall()
-    
-    # Totales y traslado
-    cursor.execute("""
-        SELECT total_con_iva, traslado, costo_traslado, fecha_entrada
-        FROM rentas
-        WHERE id = %s
-    """, (renta_id,))
-    total_info = cursor.fetchone()
-    cursor.close()
-    conn.close()
+    try:
+        # Obtener detalle de productos con precios históricos (ya guardados en renta_detalle)
+        cursor.execute("""
+            SELECT p.nombre, d.cantidad, d.dias_renta, d.costo_unitario, d.subtotal
+            FROM renta_detalle d
+            JOIN productos p ON d.id_producto = p.id_producto
+            WHERE d.renta_id = %s
+        """, (renta_id,))
+        detalle = cursor.fetchall()
+
+        # Totales y traslado
+        cursor.execute("""
+            SELECT total_con_iva, traslado, costo_traslado, fecha_entrada
+            FROM rentas
+            WHERE id = %s
+        """, (renta_id,))
+        total_info = cursor.fetchone()
+    finally:
+        cursor.close()
+        conn.close()
     return jsonify({
         "detalle": detalle,
         "total_con_iva": total_info['total_con_iva'] if total_info else 0,
@@ -94,16 +95,18 @@ def obtener_prefactura(renta_id):
 def obtener_historial_pagos(renta_id):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    cursor.execute('''
-        SELECT id, tipo, metodo_pago, monto, folio, id_sucursal,
-               DATE_FORMAT(fecha_emision, '%d/%m/%Y %H:%i') as fecha_emision
-        FROM prefacturas
-        WHERE renta_id = %s AND pagada = 1
-        ORDER BY fecha_emision ASC, id ASC
-    ''', (renta_id,))
-    filas = cursor.fetchall()
-    cursor.close()
-    conn.close()
+    try:
+        cursor.execute('''
+            SELECT id, tipo, metodo_pago, monto, folio, id_sucursal,
+                   DATE_FORMAT(fecha_emision, '%d/%m/%Y %H:%i') as fecha_emision
+            FROM prefacturas
+            WHERE renta_id = %s AND pagada = 1
+            ORDER BY fecha_emision ASC, id ASC
+        ''', (renta_id,))
+        filas = cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
 
     # Agrupar por folio: folios con >1 fila = pago combinado
     grupos = {}
@@ -152,33 +155,33 @@ def obtener_info_redondeo(renta_id):
     """Obtiene información sobre redondeo para coincidir con la lógica de Python"""
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    
-    # Verificar si ya hay abonos y cuál fue el primer método
-    cursor.execute("""
-        SELECT COUNT(*) as total_abonos,
-               COALESCE(SUM(monto), 0) as total_pagado,
-               (SELECT metodo_pago FROM prefacturas WHERE renta_id = %s AND tipo = 'abono' AND pagada = 1 ORDER BY fecha_emision ASC LIMIT 1) as primer_metodo
-        FROM prefacturas 
-        WHERE renta_id = %s AND tipo = 'abono' AND pagada = 1
-    """, (renta_id, renta_id))
-    abono_info = cursor.fetchone()
-    
-    # Obtener total de la renta
-    cursor.execute("SELECT total_con_iva FROM rentas WHERE id = %s", (renta_id,))
-    renta_info = cursor.fetchone()
-    total_renta = renta_info['total_con_iva'] if renta_info else 0
-    
-    # Verificar si hay pagos en efectivo (para lógica de redondeo)
-    cursor.execute("""
-        SELECT COUNT(*) as pagos_efectivo
-        FROM prefacturas
-        WHERE renta_id = %s AND pagada = 1 AND metodo_pago = 'EFECTIVO'
-    """, (renta_id,))
-    hay_pagos_efectivo = cursor.fetchone()['pagos_efectivo'] > 0
-    
-    cursor.close()
-    conn.close()
-    
+    try:
+        # Verificar si ya hay abonos y cuál fue el primer método
+        cursor.execute("""
+            SELECT COUNT(*) as total_abonos,
+                   COALESCE(SUM(monto), 0) as total_pagado,
+                   (SELECT metodo_pago FROM prefacturas WHERE renta_id = %s AND tipo = 'abono' AND pagada = 1 ORDER BY fecha_emision ASC LIMIT 1) as primer_metodo
+            FROM prefacturas
+            WHERE renta_id = %s AND tipo = 'abono' AND pagada = 1
+        """, (renta_id, renta_id))
+        abono_info = cursor.fetchone()
+
+        # Obtener total de la renta
+        cursor.execute("SELECT total_con_iva FROM rentas WHERE id = %s", (renta_id,))
+        renta_info = cursor.fetchone()
+        total_renta = renta_info['total_con_iva'] if renta_info else 0
+
+        # Verificar si hay pagos en efectivo (para lógica de redondeo)
+        cursor.execute("""
+            SELECT COUNT(*) as pagos_efectivo
+            FROM prefacturas
+            WHERE renta_id = %s AND pagada = 1 AND metodo_pago = 'EFECTIVO'
+        """, (renta_id,))
+        hay_pagos_efectivo = cursor.fetchone()['pagos_efectivo'] > 0
+    finally:
+        cursor.close()
+        conn.close()
+
     es_primer_abono = abono_info['total_abonos'] == 0
     total_ya_pagado = float(abono_info['total_pagado']) if abono_info['total_pagado'] is not None else 0.0
     primer_metodo_abono = abono_info['primer_metodo']
@@ -248,243 +251,246 @@ def registrar_pago_prefactura(renta_id):
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
+        try:
 
-        # Misma regla que el aviso del frontend: una renta indefinida no se
-        # puede cobrar hasta registrar su fecha de entrada (su total actual
-        # es provisional, 1 día a precio_dia).
-        cursor.execute("SELECT fecha_entrada FROM rentas WHERE id = %s", (renta_id,))
-        fila_fecha = cursor.fetchone()
-        if not fila_fecha or not fila_fecha[0]:
-            cursor.close()
-            conn.close()
-            return jsonify({'success': False, 'error': 'Debes registrar primero la fecha de entrada para esta renta con valor indefinido.'}), 400
+            # Misma regla que el aviso del frontend: una renta indefinida no se
+            # puede cobrar hasta registrar su fecha de entrada (su total actual
+            # es provisional, 1 día a precio_dia).
+            cursor.execute("SELECT fecha_entrada FROM rentas WHERE id = %s", (renta_id,))
+            fila_fecha = cursor.fetchone()
+            if not fila_fecha or not fila_fecha[0]:
+                return jsonify({'success': False, 'error': 'Debes registrar primero la fecha de entrada para esta renta con valor indefinido.'}), 400
 
-        # Función para redondear según reglas de efectivo
-        def redondear_efectivo(monto):
-            entero = int(monto)
-            centavos = round((monto - entero) * 100)
-            if centavos <= 49:
-                return entero
-            elif centavos >= 60:
-                return entero + 1
-            else:
-                return entero + 0.5
+            # Función para redondear según reglas de efectivo
+            def redondear_efectivo(monto):
+                entero = int(monto)
+                centavos = round((monto - entero) * 100)
+                if centavos <= 49:
+                    return entero
+                elif centavos >= 60:
+                    return entero + 1
+                else:
+                    return entero + 0.5
 
-        # Aplicar redondeo para pagos iniciales en efectivo
-        if tipo == 'inicial' and metodo.upper() == 'EFECTIVO':
-            monto_original = float(monto)
-            monto_redondeado = redondear_efectivo(monto_original)
-            print(f"Pago inicial efectivo - Monto original: {monto_original}, Monto redondeado: {monto_redondeado}")
-            monto = monto_redondeado
-            # Recalcular cambio si es necesario
-            if monto_recibido and float(monto_recibido) > monto_redondeado:
-                cambio = float(monto_recibido) - monto_redondeado
+            # Aplicar redondeo para pagos iniciales en efectivo
+            if tipo == 'inicial' and metodo.upper() == 'EFECTIVO':
+                monto_original = float(monto)
+                monto_redondeado = redondear_efectivo(monto_original)
+                print(f"Pago inicial efectivo - Monto original: {monto_original}, Monto redondeado: {monto_redondeado}")
+                monto = monto_redondeado
+                # Recalcular cambio si es necesario
+                if monto_recibido and float(monto_recibido) > monto_redondeado:
+                    cambio = float(monto_recibido) - monto_redondeado
 
-        # LÓGICA SIMPLIFICADA DE REDONDEO PARA ABONOS
-        if tipo == 'abono':
-            # Obtener información de abonos previos
-            cursor.execute("""
-                SELECT COUNT(*) as total_abonos, 
-                       COALESCE(SUM(monto), 0) as total_pagado,
-                       (SELECT metodo_pago FROM prefacturas WHERE renta_id = %s AND tipo = 'abono' AND pagada = 1 ORDER BY fecha_emision ASC LIMIT 1) as primer_metodo
-                FROM prefacturas 
-                WHERE renta_id = %s AND tipo = 'abono' AND pagada = 1
-            """, (renta_id, renta_id))
-            abono_info = cursor.fetchone()
-            es_primer_abono = abono_info[0] == 0
-            total_ya_pagado = abono_info[1] or 0
-            primer_metodo_abono = abono_info[2]
+            # LÓGICA SIMPLIFICADA DE REDONDEO PARA ABONOS
+            if tipo == 'abono':
+                # Obtener información de abonos previos
+                cursor.execute("""
+                    SELECT COUNT(*) as total_abonos, 
+                           COALESCE(SUM(monto), 0) as total_pagado,
+                           (SELECT metodo_pago FROM prefacturas WHERE renta_id = %s AND tipo = 'abono' AND pagada = 1 ORDER BY fecha_emision ASC LIMIT 1) as primer_metodo
+                    FROM prefacturas 
+                    WHERE renta_id = %s AND tipo = 'abono' AND pagada = 1
+                """, (renta_id, renta_id))
+                abono_info = cursor.fetchone()
+                es_primer_abono = abono_info[0] == 0
+                total_ya_pagado = abono_info[1] or 0
+                primer_metodo_abono = abono_info[2]
             
-            # Obtener total de la renta
+                # Obtener total de la renta
+                cursor.execute("SELECT total_con_iva FROM rentas WHERE id = %s", (renta_id,))
+                total_renta = cursor.fetchone()[0]
+                saldo_pendiente = total_renta - total_ya_pagado
+            
+                print(f"=== REDONDEO ABONOS ===")
+                print(f"es_primer_abono: {es_primer_abono}")
+                print(f"primer_metodo_abono: {primer_metodo_abono}")
+                print(f"metodo_actual: {metodo}")
+                print(f"saldo_pendiente: {saldo_pendiente}")
+                print(f"monto_original: {monto}")
+            
+                # APLICAR REDONDEO SEGÚN LA SITUACIÓN
+                if metodo.upper() == 'EFECTIVO':
+                    if es_primer_abono:
+                        # Primer abono en efectivo
+                        if float(monto) >= saldo_pendiente:
+                            # Es liquidación completa: redondear el saldo total, no el monto original
+                            saldo_redondeado = redondear_efectivo(saldo_pendiente)
+                            monto = saldo_redondeado
+                            print(f"Liquidación completa - Saldo redondeado: {saldo_redondeado}")
+                        else:
+                            # Es abono parcial: redondear el monto del abono
+                            monto_redondeado = redondear_efectivo(float(monto))
+                            monto = monto_redondeado
+                            print(f"Abono parcial - Monto abono redondeado: {monto_redondeado}")
+                    
+                        # Recalcular cambio si es necesario
+                        if monto_recibido and float(monto_recibido) > float(monto):
+                            cambio = float(monto_recibido) - float(monto)
+                        
+                    elif primer_metodo_abono == 'EFECTIVO':
+                        # Abono posterior cuando el primero fue efectivo: aplicar redondeo al monto del abono
+                        if float(monto) >= saldo_pendiente:
+                            # Liquidación del saldo restante
+                            saldo_redondeado = redondear_efectivo(saldo_pendiente)
+                            monto = saldo_redondeado
+                            print(f"Liquidación saldo restante - Saldo redondeado: {saldo_redondeado}")
+                        else:
+                            # Abono parcial adicional
+                            monto_redondeado = redondear_efectivo(float(monto))
+                            monto = monto_redondeado
+                            print(f"Abono posterior parcial - Monto redondeado: {monto_redondeado}")
+                    
+                        # Recalcular cambio si es necesario
+                        if monto_recibido and float(monto_recibido) > float(monto):
+                            cambio = float(monto_recibido) - float(monto)
+                    else:
+                        # Primer abono efectivo sin previos: aplicar redondeo según el tipo
+                        if float(monto) >= saldo_pendiente:
+                            # Es liquidación completa del saldo
+                            saldo_redondeado = redondear_efectivo(saldo_pendiente)
+                            monto = saldo_redondeado
+                            print(f"Primer efectivo - Liquidación completa - Saldo redondeado: {saldo_redondeado}")
+                        else:
+                            # Es abono parcial
+                            monto_redondeado = redondear_efectivo(float(monto))
+                            monto = monto_redondeado  
+                            print(f"Primer efectivo - Abono parcial - Monto redondeado: {monto_redondeado}")
+                    
+                        # Recalcular cambio si es necesario
+                        if monto_recibido and float(monto_recibido) > float(monto):
+                            cambio = float(monto_recibido) - float(monto)
+            
+                print(f"monto_final: {monto}")
+                print(f"cambio_final: {cambio}")
+                print("========================")
+                
+            # Obtener la sucursal de la renta (para el folio por sucursal y el movimiento de caja)
+            cursor.execute("SELECT id_sucursal FROM rentas WHERE id = %s", (renta_id,))
+            renta_info = cursor.fetchone()
+
+            if isinstance(renta_info, dict):
+                sucursal_id = renta_info['id_sucursal']
+            elif isinstance(renta_info, tuple) or isinstance(renta_info, list):
+                sucursal_id = renta_info[0]
+            else:
+                sucursal_id = session.get('sucursal_id') or 1
+            sucursal_id = sucursal_id or session.get('sucursal_id') or 1
+
+            # Obtener el próximo folio (secuencia independiente por sucursal)
+            folio = obtener_folio_consecutivo_prefactura(sucursal_id)
+
+            # Insertar la prefactura (abono o inicial) CON EL FOLIO
+            cursor.execute("""
+                INSERT INTO prefacturas (
+                renta_id, fecha_emision, tipo, pagada, metodo_pago, monto,
+                monto_recibido, cambio, numero_seguimiento, generada, facturable, folio, id_sucursal
+            ) VALUES (%s, %s, %s, 1, %s, %s, %s, %s, %s, 1, %s, %s, %s)
+            """, (
+                renta_id, get_local_now(), tipo, metodo.upper(), monto, monto_recibido, cambio,
+                numero_seguimiento, facturable_int, folio, sucursal_id
+            ))
+            prefactura_id = cursor.lastrowid
+
+            # Registrar movimiento automático de caja si es pago en efectivo
+            if metodo.upper() == 'EFECTIVO':
+                concepto = f"Pago prefactura #{folio} - Renta #{renta_id} ({tipo})"
+                usuario_id = session.get('user_id')
+
+                resultado_caja = registrar_movimiento_automatico(
+                    tipo='ingreso',
+                    concepto=concepto,
+                    monto=float(monto),
+                    metodo_pago=metodo.upper(),
+                    usuario_id=usuario_id,
+                    sucursal_id=sucursal_id,
+                    referencia_tabla='prefacturas',
+                    referencia_id=prefactura_id,
+                    observaciones=f"Generado automáticamente desde prefactura"
+                )
+            
+                if resultado_caja['success'] and resultado_caja.get('registered', False):
+                    print(f"Movimiento de caja registrado automáticamente: ID {resultado_caja['movimiento_id']}")
+
+            # Calcular el total pagado hasta ahora (sumar todas las prefacturas pagadas de la renta)
+            cursor.execute("""
+                SELECT COALESCE(SUM(monto),0) as total_pagado
+                FROM prefacturas
+                WHERE renta_id = %s AND pagada = 1
+            """, (renta_id,))
+            total_pagado = cursor.fetchone()[0]
+
+            # Obtener el total a pagar de la renta
             cursor.execute("SELECT total_con_iva FROM rentas WHERE id = %s", (renta_id,))
             total_renta = cursor.fetchone()[0]
-            saldo_pendiente = total_renta - total_ya_pagado
-            
-            print(f"=== REDONDEO ABONOS ===")
-            print(f"es_primer_abono: {es_primer_abono}")
-            print(f"primer_metodo_abono: {primer_metodo_abono}")
-            print(f"metodo_actual: {metodo}")
-            print(f"saldo_pendiente: {saldo_pendiente}")
-            print(f"monto_original: {monto}")
-            
-            # APLICAR REDONDEO SEGÚN LA SITUACIÓN
-            if metodo.upper() == 'EFECTIVO':
-                if es_primer_abono:
-                    # Primer abono en efectivo
-                    if float(monto) >= saldo_pendiente:
-                        # Es liquidación completa: redondear el saldo total, no el monto original
-                        saldo_redondeado = redondear_efectivo(saldo_pendiente)
-                        monto = saldo_redondeado
-                        print(f"Liquidación completa - Saldo redondeado: {saldo_redondeado}")
-                    else:
-                        # Es abono parcial: redondear el monto del abono
-                        monto_redondeado = redondear_efectivo(float(monto))
-                        monto = monto_redondeado
-                        print(f"Abono parcial - Monto abono redondeado: {monto_redondeado}")
-                    
-                    # Recalcular cambio si es necesario
-                    if monto_recibido and float(monto_recibido) > float(monto):
-                        cambio = float(monto_recibido) - float(monto)
-                        
-                elif primer_metodo_abono == 'EFECTIVO':
-                    # Abono posterior cuando el primero fue efectivo: aplicar redondeo al monto del abono
-                    if float(monto) >= saldo_pendiente:
-                        # Liquidación del saldo restante
-                        saldo_redondeado = redondear_efectivo(saldo_pendiente)
-                        monto = saldo_redondeado
-                        print(f"Liquidación saldo restante - Saldo redondeado: {saldo_redondeado}")
-                    else:
-                        # Abono parcial adicional
-                        monto_redondeado = redondear_efectivo(float(monto))
-                        monto = monto_redondeado
-                        print(f"Abono posterior parcial - Monto redondeado: {monto_redondeado}")
-                    
-                    # Recalcular cambio si es necesario
-                    if monto_recibido and float(monto_recibido) > float(monto):
-                        cambio = float(monto_recibido) - float(monto)
-                else:
-                    # Primer abono efectivo sin previos: aplicar redondeo según el tipo
-                    if float(monto) >= saldo_pendiente:
-                        # Es liquidación completa del saldo
-                        saldo_redondeado = redondear_efectivo(saldo_pendiente)
-                        monto = saldo_redondeado
-                        print(f"Primer efectivo - Liquidación completa - Saldo redondeado: {saldo_redondeado}")
-                    else:
-                        # Es abono parcial
-                        monto_redondeado = redondear_efectivo(float(monto))
-                        monto = monto_redondeado  
-                        print(f"Primer efectivo - Abono parcial - Monto redondeado: {monto_redondeado}")
-                    
-                    # Recalcular cambio si es necesario
-                    if monto_recibido and float(monto_recibido) > float(monto):
-                        cambio = float(monto_recibido) - float(monto)
-            
-            print(f"monto_final: {monto}")
-            print(f"cambio_final: {cambio}")
-            print("========================")
-                
-        # Obtener la sucursal de la renta (para el folio por sucursal y el movimiento de caja)
-        cursor.execute("SELECT id_sucursal FROM rentas WHERE id = %s", (renta_id,))
-        renta_info = cursor.fetchone()
 
-        if isinstance(renta_info, dict):
-            sucursal_id = renta_info['id_sucursal']
-        elif isinstance(renta_info, tuple) or isinstance(renta_info, list):
-            sucursal_id = renta_info[0]
-        else:
-            sucursal_id = session.get('sucursal_id') or 1
-        sucursal_id = sucursal_id or session.get('sucursal_id') or 1
+            # Verificar si hay pagos en efectivo (que pueden tener redondeo)
+            cursor.execute("""
+                SELECT COUNT(*) as pagos_efectivo
+                FROM prefacturas
+                WHERE renta_id = %s AND pagada = 1 AND metodo_pago = 'EFECTIVO'
+            """, (renta_id,))
+            hay_pagos_efectivo = cursor.fetchone()[0] > 0
 
-        # Obtener el próximo folio (secuencia independiente por sucursal)
-        folio = obtener_folio_consecutivo_prefactura(sucursal_id)
-
-        # Insertar la prefactura (abono o inicial) CON EL FOLIO
-        cursor.execute("""
-            INSERT INTO prefacturas (
-            renta_id, fecha_emision, tipo, pagada, metodo_pago, monto,
-            monto_recibido, cambio, numero_seguimiento, generada, facturable, folio, id_sucursal
-        ) VALUES (%s, %s, %s, 1, %s, %s, %s, %s, %s, 1, %s, %s, %s)
-        """, (
-            renta_id, get_local_now(), tipo, metodo.upper(), monto, monto_recibido, cambio,
-            numero_seguimiento, facturable_int, folio, sucursal_id
-        ))
-        prefactura_id = cursor.lastrowid
-
-        # Registrar movimiento automático de caja si es pago en efectivo
-        if metodo.upper() == 'EFECTIVO':
-            concepto = f"Pago prefactura #{folio} - Renta #{renta_id} ({tipo})"
-            usuario_id = session.get('user_id')
-
-            resultado_caja = registrar_movimiento_automatico(
-                tipo='ingreso',
-                concepto=concepto,
-                monto=float(monto),
-                metodo_pago=metodo.upper(),
-                usuario_id=usuario_id,
-                sucursal_id=sucursal_id,
-                referencia_tabla='prefacturas',
-                referencia_id=prefactura_id,
-                observaciones=f"Generado automáticamente desde prefactura"
-            )
-            
-            if resultado_caja['success'] and resultado_caja.get('registered', False):
-                print(f"Movimiento de caja registrado automáticamente: ID {resultado_caja['movimiento_id']}")
-
-        # Calcular el total pagado hasta ahora (sumar todas las prefacturas pagadas de la renta)
-        cursor.execute("""
-            SELECT COALESCE(SUM(monto),0) as total_pagado
-            FROM prefacturas
-            WHERE renta_id = %s AND pagada = 1
-        """, (renta_id,))
-        total_pagado = cursor.fetchone()[0]
-
-        # Obtener el total a pagar de la renta
-        cursor.execute("SELECT total_con_iva FROM rentas WHERE id = %s", (renta_id,))
-        total_renta = cursor.fetchone()[0]
-
-        # Verificar si hay pagos en efectivo (que pueden tener redondeo)
-        cursor.execute("""
-            SELECT COUNT(*) as pagos_efectivo
-            FROM prefacturas
-            WHERE renta_id = %s AND pagada = 1 AND metodo_pago = 'EFECTIVO'
-        """, (renta_id,))
-        hay_pagos_efectivo = cursor.fetchone()[0] > 0
-
-        # Determinar el nuevo estado de pago con lógica de redondeo de efectivo
-        diferencia = float(total_renta) - float(total_pagado)
+            # Determinar el nuevo estado de pago con lógica de redondeo de efectivo
+            diferencia = float(total_renta) - float(total_pagado)
         
-        # Si hay pagos en efectivo y la diferencia es mínima (menor a $1.00 por redondeo)
-        # O si el total pagado es mayor o igual, considerarlo como pago realizado
-        if total_pagado >= total_renta or (hay_pagos_efectivo and abs(diferencia) < 1.00):
-            nuevo_estado = 'Pago realizado'
-        elif total_pagado > 0:
-            nuevo_estado = 'Saldo pendiente'
-        else:
-            nuevo_estado = 'Pago pendiente'
+            # Si hay pagos en efectivo y la diferencia es mínima (menor a $1.00 por redondeo)
+            # O si el total pagado es mayor o igual, considerarlo como pago realizado
+            if total_pagado >= total_renta or (hay_pagos_efectivo and abs(diferencia) < 1.00):
+                nuevo_estado = 'Pago realizado'
+            elif total_pagado > 0:
+                nuevo_estado = 'Saldo pendiente'
+            else:
+                nuevo_estado = 'Pago pendiente'
 
-        # Actualizar el estado de la renta
-        cursor.execute("""
-            UPDATE rentas SET estado_pago=%s, metodo_pago=%s WHERE id=%s
-        """, (nuevo_estado, metodo.upper(), renta_id))
+            # Actualizar el estado de la renta
+            cursor.execute("""
+                UPDATE rentas SET estado_pago=%s, metodo_pago=%s WHERE id=%s
+            """, (nuevo_estado, metodo.upper(), renta_id))
 
-        conn.commit()
+            conn.commit()
 
-        # VERIFICAR QUE SE GUARDÓ CORRECTAMENTE
-        cursor.execute("SELECT metodo_pago, numero_seguimiento FROM prefacturas WHERE id = %s", (prefactura_id,))
-        verificacion = cursor.fetchone()
+            # VERIFICAR QUE SE GUARDÓ CORRECTAMENTE
+            cursor.execute("SELECT metodo_pago, numero_seguimiento FROM prefacturas WHERE id = %s", (prefactura_id,))
+            verificacion = cursor.fetchone()
 
-        # Calcular el saldo pendiente actual para devolver al frontend
-        cursor.execute("""
-            SELECT COALESCE(SUM(monto), 0) as total_pagado
-            FROM prefacturas 
-            WHERE renta_id = %s AND pagada = 1
-        """, (renta_id,))
-        total_pagado_actual = cursor.fetchone()[0]
+            # Calcular el saldo pendiente actual para devolver al frontend
+            cursor.execute("""
+                SELECT COALESCE(SUM(monto), 0) as total_pagado
+                FROM prefacturas 
+                WHERE renta_id = %s AND pagada = 1
+            """, (renta_id,))
+            total_pagado_actual = cursor.fetchone()[0]
         
-        # Obtener el total de la renta
-        cursor.execute("SELECT total_con_iva FROM rentas WHERE id = %s", (renta_id,))
-        total_renta_actual = cursor.fetchone()[0]
+            # Obtener el total de la renta
+            cursor.execute("SELECT total_con_iva FROM rentas WHERE id = %s", (renta_id,))
+            total_renta_actual = cursor.fetchone()[0]
         
-        # Verificar nuevamente si hay pagos en efectivo para el cálculo del saldo
-        cursor.execute("""
-            SELECT COUNT(*) as pagos_efectivo
-            FROM prefacturas
-            WHERE renta_id = %s AND pagada = 1 AND metodo_pago = 'EFECTIVO'
-        """, (renta_id,))
-        hay_pagos_efectivo_actual = cursor.fetchone()[0] > 0
+            # Verificar nuevamente si hay pagos en efectivo para el cálculo del saldo
+            cursor.execute("""
+                SELECT COUNT(*) as pagos_efectivo
+                FROM prefacturas
+                WHERE renta_id = %s AND pagada = 1 AND metodo_pago = 'EFECTIVO'
+            """, (renta_id,))
+            hay_pagos_efectivo_actual = cursor.fetchone()[0] > 0
         
-        # Calcular saldo pendiente considerando redondeo de efectivo
-        diferencia_actual = float(total_renta_actual) - float(total_pagado_actual)
+            # Calcular saldo pendiente considerando redondeo de efectivo
+            diferencia_actual = float(total_renta_actual) - float(total_pagado_actual)
         
-        # Si hay pagos en efectivo y la diferencia es mínima, considerar saldo = 0
-        if float(total_pagado_actual) >= float(total_renta_actual) or \
-           (hay_pagos_efectivo_actual and abs(diferencia_actual) < 1.00):
-            saldo_pendiente_actual = 0.0
-        else:
-            saldo_pendiente_actual = diferencia_actual
+            # Si hay pagos en efectivo y la diferencia es mínima, considerar saldo = 0
+            if float(total_pagado_actual) >= float(total_renta_actual) or \
+               (hay_pagos_efectivo_actual and abs(diferencia_actual) < 1.00):
+                saldo_pendiente_actual = 0.0
+            else:
+                saldo_pendiente_actual = diferencia_actual
 
-        cursor.close()
-        conn.close()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+            conn.close()
 
         return jsonify({
             'success': True, 
@@ -529,58 +535,58 @@ def generar_pdf_estado_cuenta(renta_id):
     """
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
+    try:
 
-    cursor.execute("""
-        SELECT r.id, r.folio, r.fecha_entrada, r.fecha_salida, r.direccion_obra, r.iva,
-               r.traslado, r.costo_traslado, r.id_sucursal, r.total_con_iva,
-               CONCAT(c.nombre, ' ', c.apellido1, ' ', c.apellido2) AS cliente_nombre,
-               c.codigo_cliente, c.telefono, c.correo,
-               c.calle, c.numero_exterior, c.numero_interior, c.entre_calles,
-               c.colonia, c.codigo_postal, c.municipio, c.estado, c.rfc,
-               s.plantilla_renta
-        FROM rentas r
-        JOIN clientes c ON r.cliente_id = c.id
-        JOIN sucursales s ON r.id_sucursal = s.id
-        WHERE r.id = %s
-    """, (renta_id,))
-    renta = cursor.fetchone()
+        cursor.execute("""
+            SELECT r.id, r.folio, r.fecha_entrada, r.fecha_salida, r.direccion_obra, r.iva,
+                   r.traslado, r.costo_traslado, r.id_sucursal, r.total_con_iva,
+                   CONCAT(c.nombre, ' ', c.apellido1, ' ', c.apellido2) AS cliente_nombre,
+                   c.codigo_cliente, c.telefono, c.correo,
+                   c.calle, c.numero_exterior, c.numero_interior, c.entre_calles,
+                   c.colonia, c.codigo_postal, c.municipio, c.estado, c.rfc,
+                   s.plantilla_renta
+            FROM rentas r
+            JOIN clientes c ON r.cliente_id = c.id
+            JOIN sucursales s ON r.id_sucursal = s.id
+            WHERE r.id = %s
+        """, (renta_id,))
+        renta = cursor.fetchone()
 
-    if not renta:
+        if not renta:
+            return jsonify({'error': 'Renta no encontrada'}), 404
+
+        cursor.execute("""
+            SELECT prod.nombre, rd.cantidad, rd.dias_renta, rd.costo_unitario, rd.subtotal
+            FROM renta_detalle rd
+            JOIN productos prod ON rd.id_producto = prod.id_producto
+            WHERE rd.renta_id = %s
+        """, (renta_id,))
+        detalles = cursor.fetchall()
+
+        # Si ya hay abonos previos, se muestran para que el saldo pendiente sea real
+        cursor.execute("""
+            SELECT COALESCE(SUM(monto), 0) as total_pagado
+            FROM prefacturas WHERE renta_id = %s AND pagada = 1
+        """, (renta_id,))
+        total_pagado = float(cursor.fetchone()['total_pagado'] or 0)
+
+        total_renta = float(renta['total_con_iva'] or 0)
+        saldo_pendiente = max(0.0, round(total_renta - total_pagado, 2))
+
+        usuario_id = session.get('user_id')
+        usuario_nombre = "USUARIO NO IDENTIFICADO"
+        if usuario_id:
+            cursor.execute("""
+                SELECT CONCAT(nombre, ' ', apellido1, ' ', apellido2) as nombre_completo
+                FROM usuarios WHERE id = %s
+            """, (usuario_id,))
+            u = cursor.fetchone()
+            if u:
+                usuario_nombre = u['nombre_completo'].upper()
+
+    finally:
         cursor.close()
         conn.close()
-        return jsonify({'error': 'Renta no encontrada'}), 404
-
-    cursor.execute("""
-        SELECT prod.nombre, rd.cantidad, rd.dias_renta, rd.costo_unitario, rd.subtotal
-        FROM renta_detalle rd
-        JOIN productos prod ON rd.id_producto = prod.id_producto
-        WHERE rd.renta_id = %s
-    """, (renta_id,))
-    detalles = cursor.fetchall()
-
-    # Si ya hay abonos previos, se muestran para que el saldo pendiente sea real
-    cursor.execute("""
-        SELECT COALESCE(SUM(monto), 0) as total_pagado
-        FROM prefacturas WHERE renta_id = %s AND pagada = 1
-    """, (renta_id,))
-    total_pagado = float(cursor.fetchone()['total_pagado'] or 0)
-
-    total_renta = float(renta['total_con_iva'] or 0)
-    saldo_pendiente = max(0.0, round(total_renta - total_pagado, 2))
-
-    usuario_id = session.get('user_id')
-    usuario_nombre = "USUARIO NO IDENTIFICADO"
-    if usuario_id:
-        cursor.execute("""
-            SELECT CONCAT(nombre, ' ', apellido1, ' ', apellido2) as nombre_completo
-            FROM usuarios WHERE id = %s
-        """, (usuario_id,))
-        u = cursor.fetchone()
-        if u:
-            usuario_nombre = u['nombre_completo'].upper()
-
-    cursor.close()
-    conn.close()
 
     # --- GENERAR OVERLAY CON DATOS ---
     packet = BytesIO()
@@ -847,97 +853,99 @@ def generar_pdf_estado_cuenta(renta_id):
 def generar_pdf_prefactura(prefactura_id):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    cursor.execute("""
-        SELECT p.*, r.fecha_entrada, r.fecha_salida, r.direccion_obra, r.metodo_pago, r.iva,
-               r.traslado, r.costo_traslado, r.id_sucursal,
-               CONCAT(c.nombre, ' ', c.apellido1, ' ', c.apellido2) AS cliente_nombre,
-               c.codigo_cliente,
-               c.telefono,
-               c.correo,
-               c.calle,
-               c.numero_exterior,
-               c.numero_interior,
-               c.entre_calles,
-               c.colonia,
-               c.codigo_postal,    
-               c.municipio,
-               c.estado,
-               c.rfc,
-               s.plantilla_renta
-        FROM prefacturas p
-        JOIN rentas r ON p.renta_id = r.id
-        JOIN clientes c ON r.cliente_id = c.id
-        JOIN sucursales s ON r.id_sucursal = s.id
-        WHERE p.id = %s
-    """, (prefactura_id,))
-    prefactura = cursor.fetchone()
-
-    cursor.execute("""
-        SELECT prod.nombre, rd.cantidad, rd.dias_renta, rd.costo_unitario, rd.subtotal
-        FROM renta_detalle rd
-        JOIN productos prod ON rd.id_producto = prod.id_producto
-        WHERE rd.renta_id = %s
-    """, (prefactura['renta_id'],))
-    detalles = cursor.fetchall()
-    
-    # Obtener el total correcto de la renta original
-    cursor.execute("""
-        SELECT total_con_iva
-        FROM rentas 
-        WHERE id = %s
-    """, (prefactura['renta_id'],))
-    total_renta_info = cursor.fetchone()
-    
-    # Obtener historial completo de pagos/abonos
-    cursor.execute("""
-        SELECT id, tipo, metodo_pago, monto, 
-               DATE_FORMAT(fecha_emision, '%d/%m/%Y %H:%i') as fecha_emision_formatted,
-               fecha_emision,
-               monto_recibido, cambio
-        FROM prefacturas
-        WHERE renta_id = %s AND pagada = 1
-        ORDER BY fecha_emision ASC
-    """, (prefactura['renta_id'],))
-    historial_pagos = cursor.fetchall()
-    
-    
-    # Para el PDF, usar el monto real cobrado en lugar del total original de la renta
-    # Si es pago inicial completo, usar el monto de la prefactura (incluye redondeo)
-    # Si hay abonos, usar el total original para cálculos de saldos
-    total_renta_original = float(total_renta_info['total_con_iva']) if total_renta_info else float(prefactura['monto'])
-    total_pagado = sum(float(pago['monto']) for pago in historial_pagos)
-    
-    # Determinar qué total mostrar en el PDF
-    es_pago_inicial_solo = (len(historial_pagos) == 1 and historial_pagos[0]['tipo'] == 'inicial')
-    if es_pago_inicial_solo:
-        # Para pago inicial único, mostrar el monto real cobrado (con redondeo)
-        total_renta = float(prefactura['monto'])
-    else:
-        # Para cases con abonos, mostrar el total original
-        total_renta = total_renta_original
-    
-    saldo_pendiente = total_renta_original - total_pagado
-    
-    tiene_abonos = any(pago['tipo'] == 'abono' for pago in historial_pagos)
-    es_pago_inicial_completo = (len(historial_pagos) == 1 and 
-                               historial_pagos[0]['tipo'] == 'inicial' and 
-                               saldo_pendiente <= 0.01)
-    
-    # Obtener datos del usuario actual
-    usuario_id = session.get('user_id')
-    usuario_nombre = "USUARIO NO IDENTIFICADO"
-    if usuario_id:
+    try:
         cursor.execute("""
-            SELECT CONCAT(nombre, ' ', apellido1, ' ', apellido2) as nombre_completo
-            FROM usuarios 
-            WHERE id = %s
-        """, (usuario_id,))
-        usuario_row = cursor.fetchone()
-        if usuario_row:
-            usuario_nombre = usuario_row['nombre_completo'].upper()
+            SELECT p.*, r.fecha_entrada, r.fecha_salida, r.direccion_obra, r.metodo_pago, r.iva,
+                   r.traslado, r.costo_traslado, r.id_sucursal,
+                   CONCAT(c.nombre, ' ', c.apellido1, ' ', c.apellido2) AS cliente_nombre,
+                   c.codigo_cliente,
+                   c.telefono,
+                   c.correo,
+                   c.calle,
+                   c.numero_exterior,
+                   c.numero_interior,
+                   c.entre_calles,
+                   c.colonia,
+                   c.codigo_postal,    
+                   c.municipio,
+                   c.estado,
+                   c.rfc,
+                   s.plantilla_renta
+            FROM prefacturas p
+            JOIN rentas r ON p.renta_id = r.id
+            JOIN clientes c ON r.cliente_id = c.id
+            JOIN sucursales s ON r.id_sucursal = s.id
+            WHERE p.id = %s
+        """, (prefactura_id,))
+        prefactura = cursor.fetchone()
+
+        cursor.execute("""
+            SELECT prod.nombre, rd.cantidad, rd.dias_renta, rd.costo_unitario, rd.subtotal
+            FROM renta_detalle rd
+            JOIN productos prod ON rd.id_producto = prod.id_producto
+            WHERE rd.renta_id = %s
+        """, (prefactura['renta_id'],))
+        detalles = cursor.fetchall()
     
-    cursor.close()
-    conn.close()
+        # Obtener el total correcto de la renta original
+        cursor.execute("""
+            SELECT total_con_iva
+            FROM rentas 
+            WHERE id = %s
+        """, (prefactura['renta_id'],))
+        total_renta_info = cursor.fetchone()
+    
+        # Obtener historial completo de pagos/abonos
+        cursor.execute("""
+            SELECT id, tipo, metodo_pago, monto, 
+                   DATE_FORMAT(fecha_emision, '%d/%m/%Y %H:%i') as fecha_emision_formatted,
+                   fecha_emision,
+                   monto_recibido, cambio
+            FROM prefacturas
+            WHERE renta_id = %s AND pagada = 1
+            ORDER BY fecha_emision ASC
+        """, (prefactura['renta_id'],))
+        historial_pagos = cursor.fetchall()
+    
+    
+        # Para el PDF, usar el monto real cobrado en lugar del total original de la renta
+        # Si es pago inicial completo, usar el monto de la prefactura (incluye redondeo)
+        # Si hay abonos, usar el total original para cálculos de saldos
+        total_renta_original = float(total_renta_info['total_con_iva']) if total_renta_info else float(prefactura['monto'])
+        total_pagado = sum(float(pago['monto']) for pago in historial_pagos)
+    
+        # Determinar qué total mostrar en el PDF
+        es_pago_inicial_solo = (len(historial_pagos) == 1 and historial_pagos[0]['tipo'] == 'inicial')
+        if es_pago_inicial_solo:
+            # Para pago inicial único, mostrar el monto real cobrado (con redondeo)
+            total_renta = float(prefactura['monto'])
+        else:
+            # Para cases con abonos, mostrar el total original
+            total_renta = total_renta_original
+    
+        saldo_pendiente = total_renta_original - total_pagado
+    
+        tiene_abonos = any(pago['tipo'] == 'abono' for pago in historial_pagos)
+        es_pago_inicial_completo = (len(historial_pagos) == 1 and 
+                                   historial_pagos[0]['tipo'] == 'inicial' and 
+                                   saldo_pendiente <= 0.01)
+    
+        # Obtener datos del usuario actual
+        usuario_id = session.get('user_id')
+        usuario_nombre = "USUARIO NO IDENTIFICADO"
+        if usuario_id:
+            cursor.execute("""
+                SELECT CONCAT(nombre, ' ', apellido1, ' ', apellido2) as nombre_completo
+                FROM usuarios 
+                WHERE id = %s
+            """, (usuario_id,))
+            usuario_row = cursor.fetchone()
+            if usuario_row:
+                usuario_nombre = usuario_row['nombre_completo'].upper()
+    
+    finally:
+        cursor.close()
+        conn.close()
 
     # --- FUNCIÓN DE REDONDEO PARA PDF ---
     def redondear_efectivo(monto):
@@ -1380,79 +1388,84 @@ def registrar_pago_combinado(renta_id):
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
+        try:
 
-        cursor.execute("SELECT id_sucursal FROM rentas WHERE id = %s", (renta_id,))
-        row = cursor.fetchone()
-        sucursal_id = (row[0] if isinstance(row, (tuple, list)) else row['id_sucursal']) if row else None
-        sucursal_id = sucursal_id or session.get('sucursal_id') or 1
+            cursor.execute("SELECT id_sucursal FROM rentas WHERE id = %s", (renta_id,))
+            row = cursor.fetchone()
+            sucursal_id = (row[0] if isinstance(row, (tuple, list)) else row['id_sucursal']) if row else None
+            sucursal_id = sucursal_id or session.get('sucursal_id') or 1
 
-        folio = obtener_folio_consecutivo_prefactura(sucursal_id)
+            folio = obtener_folio_consecutivo_prefactura(sucursal_id)
 
-        prefactura_ids = []
-        for pago in pagos:
-            metodo = (pago.get('metodo_pago') or '').strip().upper()
-            monto = float(pago.get('monto') or 0)
-            if not metodo or monto <= 0:
-                continue
+            prefactura_ids = []
+            for pago in pagos:
+                metodo = (pago.get('metodo_pago') or '').strip().upper()
+                monto = float(pago.get('monto') or 0)
+                if not metodo or monto <= 0:
+                    continue
 
-            monto_recibido = pago.get('monto_recibido')
-            cambio = float(pago.get('cambio') or 0)
-            numero_seguimiento = pago.get('numero_seguimiento') or ''
-            if metodo != 'EFECTIVO':
-                cambio = 0.0
+                monto_recibido = pago.get('monto_recibido')
+                cambio = float(pago.get('cambio') or 0)
+                numero_seguimiento = pago.get('numero_seguimiento') or ''
+                if metodo != 'EFECTIVO':
+                    cambio = 0.0
+
+                cursor.execute("""
+                    INSERT INTO prefacturas (
+                        renta_id, fecha_emision, tipo, pagada, metodo_pago, monto,
+                        monto_recibido, cambio, numero_seguimiento, generada, facturable, folio, id_sucursal
+                    ) VALUES (%s, %s, %s, 1, %s, %s, %s, %s, %s, 1, %s, %s, %s)
+                """, (renta_id, get_local_now(), tipo, metodo, monto, monto_recibido, cambio,
+                      numero_seguimiento, facturable_int, folio, sucursal_id))
+                prefactura_id = cursor.lastrowid
+                prefactura_ids.append(prefactura_id)
+
+                if metodo == 'EFECTIVO':
+                    registrar_movimiento_automatico(
+                        tipo='ingreso',
+                        concepto=f"Pago combinado prefactura #{folio} - Renta #{renta_id}",
+                        monto=monto,
+                        metodo_pago='EFECTIVO',
+                        usuario_id=session.get('user_id'),
+                        sucursal_id=sucursal_id,
+                        referencia_tabla='prefacturas',
+                        referencia_id=prefactura_id,
+                        observaciones='Generado automáticamente desde prefactura combinada'
+                    )
 
             cursor.execute("""
-                INSERT INTO prefacturas (
-                    renta_id, fecha_emision, tipo, pagada, metodo_pago, monto,
-                    monto_recibido, cambio, numero_seguimiento, generada, facturable, folio, id_sucursal
-                ) VALUES (%s, %s, %s, 1, %s, %s, %s, %s, %s, 1, %s, %s, %s)
-            """, (renta_id, get_local_now(), tipo, metodo, monto, monto_recibido, cambio,
-                  numero_seguimiento, facturable_int, folio, sucursal_id))
-            prefactura_id = cursor.lastrowid
-            prefactura_ids.append(prefactura_id)
+                SELECT COALESCE(SUM(monto), 0) FROM prefacturas WHERE renta_id = %s AND pagada = 1
+            """, (renta_id,))
+            total_pagado_bd = float(cursor.fetchone()[0])
 
-            if metodo == 'EFECTIVO':
-                registrar_movimiento_automatico(
-                    tipo='ingreso',
-                    concepto=f"Pago combinado prefactura #{folio} - Renta #{renta_id}",
-                    monto=monto,
-                    metodo_pago='EFECTIVO',
-                    usuario_id=session.get('user_id'),
-                    sucursal_id=sucursal_id,
-                    referencia_tabla='prefacturas',
-                    referencia_id=prefactura_id,
-                    observaciones='Generado automáticamente desde prefactura combinada'
-                )
+            cursor.execute("SELECT total_con_iva FROM rentas WHERE id = %s", (renta_id,))
+            total_renta = float(cursor.fetchone()[0])
 
-        cursor.execute("""
-            SELECT COALESCE(SUM(monto), 0) FROM prefacturas WHERE renta_id = %s AND pagada = 1
-        """, (renta_id,))
-        total_pagado_bd = float(cursor.fetchone()[0])
+            cursor.execute("""
+                SELECT COUNT(*) FROM prefacturas
+                WHERE renta_id = %s AND pagada = 1 AND metodo_pago = 'EFECTIVO'
+            """, (renta_id,))
+            hay_efectivo = cursor.fetchone()[0] > 0
 
-        cursor.execute("SELECT total_con_iva FROM rentas WHERE id = %s", (renta_id,))
-        total_renta = float(cursor.fetchone()[0])
+            diferencia = total_renta - total_pagado_bd
+            if total_pagado_bd >= total_renta or (hay_efectivo and abs(diferencia) < 1.00):
+                nuevo_estado = 'Pago realizado'
+            elif total_pagado_bd > 0:
+                nuevo_estado = 'Saldo pendiente'
+            else:
+                nuevo_estado = 'Pago pendiente'
 
-        cursor.execute("""
-            SELECT COUNT(*) FROM prefacturas
-            WHERE renta_id = %s AND pagada = 1 AND metodo_pago = 'EFECTIVO'
-        """, (renta_id,))
-        hay_efectivo = cursor.fetchone()[0] > 0
-
-        diferencia = total_renta - total_pagado_bd
-        if total_pagado_bd >= total_renta or (hay_efectivo and abs(diferencia) < 1.00):
-            nuevo_estado = 'Pago realizado'
-        elif total_pagado_bd > 0:
-            nuevo_estado = 'Saldo pendiente'
-        else:
-            nuevo_estado = 'Pago pendiente'
-
-        cursor.execute(
-            "UPDATE rentas SET estado_pago=%s, metodo_pago=%s WHERE id=%s",
-            (nuevo_estado, 'COMBINADO', renta_id)
-        )
-        conn.commit()
-        cursor.close()
-        conn.close()
+            cursor.execute(
+                "UPDATE rentas SET estado_pago=%s, metodo_pago=%s WHERE id=%s",
+                (nuevo_estado, 'COMBINADO', renta_id)
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+            conn.close()
 
         saldo_pendiente = max(0.0, round(total_renta - total_pagado_bd, 2))
         if hay_efectivo and abs(saldo_pendiente) < 1.00:
@@ -1478,58 +1491,58 @@ def registrar_pago_combinado(renta_id):
 def generar_pdf_combinado(sucursal_id, folio):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
+    try:
 
-    # Obtener todas las filas del folio combinado
-    cursor.execute("""
-        SELECT p.*, r.fecha_entrada, r.fecha_salida, r.direccion_obra, r.iva,
-               r.traslado, r.costo_traslado, r.id_sucursal,
-               CONCAT(c.nombre, ' ', c.apellido1, ' ', c.apellido2) AS cliente_nombre,
-               c.codigo_cliente, c.telefono, c.correo,
-               c.calle, c.numero_exterior, c.numero_interior, c.entre_calles,
-               c.colonia, c.codigo_postal, c.municipio, c.estado, c.rfc,
-               s.plantilla_renta
-        FROM prefacturas p
-        JOIN rentas r ON p.renta_id = r.id
-        JOIN clientes c ON r.cliente_id = c.id
-        JOIN sucursales s ON r.id_sucursal = s.id
-        WHERE p.folio = %s AND p.id_sucursal = %s
-        ORDER BY p.id ASC
-    """, (folio, sucursal_id))
-    filas = cursor.fetchall()
+        # Obtener todas las filas del folio combinado
+        cursor.execute("""
+            SELECT p.*, r.fecha_entrada, r.fecha_salida, r.direccion_obra, r.iva,
+                   r.traslado, r.costo_traslado, r.id_sucursal,
+                   CONCAT(c.nombre, ' ', c.apellido1, ' ', c.apellido2) AS cliente_nombre,
+                   c.codigo_cliente, c.telefono, c.correo,
+                   c.calle, c.numero_exterior, c.numero_interior, c.entre_calles,
+                   c.colonia, c.codigo_postal, c.municipio, c.estado, c.rfc,
+                   s.plantilla_renta
+            FROM prefacturas p
+            JOIN rentas r ON p.renta_id = r.id
+            JOIN clientes c ON r.cliente_id = c.id
+            JOIN sucursales s ON r.id_sucursal = s.id
+            WHERE p.folio = %s AND p.id_sucursal = %s
+            ORDER BY p.id ASC
+        """, (folio, sucursal_id))
+        filas = cursor.fetchall()
 
-    if not filas:
+        if not filas:
+            return "No se encontró el folio combinado", 404
+
+        pref = filas[0]  # datos del cliente / renta vienen de la primera fila
+        renta_id = pref['renta_id']
+
+        cursor.execute("""
+            SELECT prod.nombre, rd.cantidad, rd.dias_renta, rd.costo_unitario, rd.subtotal
+            FROM renta_detalle rd
+            JOIN productos prod ON rd.id_producto = prod.id_producto
+            WHERE rd.renta_id = %s
+        """, (renta_id,))
+        detalles = cursor.fetchall()
+
+        cursor.execute("SELECT total_con_iva FROM rentas WHERE id = %s", (renta_id,))
+        total_renta_info = cursor.fetchone()
+        total_renta = float(total_renta_info['total_con_iva']) if total_renta_info else 0.0
+
+        usuario_nombre = "USUARIO NO IDENTIFICADO"
+        usuario_id = session.get('user_id')
+        if usuario_id:
+            cursor.execute("""
+                SELECT CONCAT(nombre, ' ', apellido1, ' ', apellido2) as nombre_completo
+                FROM usuarios WHERE id = %s
+            """, (usuario_id,))
+            u = cursor.fetchone()
+            if u:
+                usuario_nombre = u['nombre_completo'].upper()
+
+    finally:
         cursor.close()
         conn.close()
-        return "No se encontró el folio combinado", 404
-
-    pref = filas[0]  # datos del cliente / renta vienen de la primera fila
-    renta_id = pref['renta_id']
-
-    cursor.execute("""
-        SELECT prod.nombre, rd.cantidad, rd.dias_renta, rd.costo_unitario, rd.subtotal
-        FROM renta_detalle rd
-        JOIN productos prod ON rd.id_producto = prod.id_producto
-        WHERE rd.renta_id = %s
-    """, (renta_id,))
-    detalles = cursor.fetchall()
-
-    cursor.execute("SELECT total_con_iva FROM rentas WHERE id = %s", (renta_id,))
-    total_renta_info = cursor.fetchone()
-    total_renta = float(total_renta_info['total_con_iva']) if total_renta_info else 0.0
-
-    usuario_nombre = "USUARIO NO IDENTIFICADO"
-    usuario_id = session.get('user_id')
-    if usuario_id:
-        cursor.execute("""
-            SELECT CONCAT(nombre, ' ', apellido1, ' ', apellido2) as nombre_completo
-            FROM usuarios WHERE id = %s
-        """, (usuario_id,))
-        u = cursor.fetchone()
-        if u:
-            usuario_nombre = u['nombre_completo'].upper()
-
-    cursor.close()
-    conn.close()
 
     # Construir canvas
     packet = BytesIO()
@@ -1781,25 +1794,25 @@ def generar_pdf_combinado(sucursal_id, folio):
 def generar_pdf_prefactura_por_renta(renta_id):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    cursor.execute("""
-        SELECT id, folio, id_sucursal FROM prefacturas
-        WHERE renta_id = %s AND pagada = 1
-        ORDER BY id DESC LIMIT 1
-    """, (renta_id,))
-    ultima = cursor.fetchone()
-    if not ultima:
+    try:
+        cursor.execute("""
+            SELECT id, folio, id_sucursal FROM prefacturas
+            WHERE renta_id = %s AND pagada = 1
+            ORDER BY id DESC LIMIT 1
+        """, (renta_id,))
+        ultima = cursor.fetchone()
+        if not ultima:
+            return f"No hay prefactura para la renta {renta_id}", 404
+
+        # Verificar si el folio corresponde a un pago combinado (>1 fila con mismo folio)
+        cursor.execute("""
+            SELECT COUNT(*) as cnt FROM prefacturas
+            WHERE folio = %s AND id_sucursal = %s AND renta_id = %s
+        """, (ultima['folio'], ultima['id_sucursal'], renta_id))
+        cnt = cursor.fetchone()['cnt']
+    finally:
         cursor.close()
         conn.close()
-        return f"No hay prefactura para la renta {renta_id}", 404
-
-    # Verificar si el folio corresponde a un pago combinado (>1 fila con mismo folio)
-    cursor.execute("""
-        SELECT COUNT(*) as cnt FROM prefacturas
-        WHERE folio = %s AND id_sucursal = %s AND renta_id = %s
-    """, (ultima['folio'], ultima['id_sucursal'], renta_id))
-    cnt = cursor.fetchone()['cnt']
-    cursor.close()
-    conn.close()
 
     if cnt > 1:
         return redirect(url_for('prefactura.generar_pdf_combinado',

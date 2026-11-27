@@ -70,48 +70,52 @@ def registrar_movimiento_automatico(tipo, concepto, monto, metodo_pago, usuario_
     try:
         if metodo_pago != 'EFECTIVO':
             return {'success': True, 'registered': False, 'message': f'Pago por {metodo_pago} no se registra en caja'}
-        
+
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        
-        # Generar concepto automático para prefacturas
-        concepto_final = concepto
-        if referencia_tabla == 'prefacturas':
-            try:
-                cursor.execute("""
-                    SELECT p.folio, CONCAT(c.nombre, ' ', c.apellido1) as cliente_nombre
-                    FROM prefacturas p
-                    JOIN rentas r ON p.renta_id = r.id
-                    JOIN clientes c ON r.cliente_id = c.id
-                    WHERE p.id = %s
-                """, (referencia_id,))
-                
-                prefactura_info = cursor.fetchone()
-                if prefactura_info:
-                    concepto_final = f"Prefactura #{prefactura_info['folio']} - {prefactura_info['cliente_nombre']}"
-            except Exception as e:
-                print(f"Error al generar concepto de prefactura: {e}")
-                # Si hay error, usar el concepto original
-                pass
-        
-        cursor.execute("""
-            INSERT INTO movimientos_caja (
-                fecha_hora, tipo, concepto, monto, metodo_pago, 
-                observaciones, tipo_movimiento, 
-                referencia_tabla, referencia_id, usuario_id, sucursal_id
-            ) VALUES (
-                NOW(), %s, %s, %s, 'EFECTIVO', 
-                %s, 'automatico', %s, %s, %s, %s
-            )
-        """, (tipo, concepto_final, monto, observaciones, referencia_tabla, referencia_id, usuario_id, sucursal_id))
-        
-        movimiento_id = cursor.lastrowid
-        conn.commit()
-        cursor.close()
-        conn.close()
-        
+        try:
+            # Generar concepto automático para prefacturas
+            concepto_final = concepto
+            if referencia_tabla == 'prefacturas':
+                try:
+                    cursor.execute("""
+                        SELECT p.folio, CONCAT(c.nombre, ' ', c.apellido1) as cliente_nombre
+                        FROM prefacturas p
+                        JOIN rentas r ON p.renta_id = r.id
+                        JOIN clientes c ON r.cliente_id = c.id
+                        WHERE p.id = %s
+                    """, (referencia_id,))
+
+                    prefactura_info = cursor.fetchone()
+                    if prefactura_info:
+                        concepto_final = f"Prefactura #{prefactura_info['folio']} - {prefactura_info['cliente_nombre']}"
+                except Exception as e:
+                    print(f"Error al generar concepto de prefactura: {e}")
+                    # Si hay error, usar el concepto original
+                    pass
+
+            cursor.execute("""
+                INSERT INTO movimientos_caja (
+                    fecha_hora, tipo, concepto, monto, metodo_pago,
+                    observaciones, tipo_movimiento,
+                    referencia_tabla, referencia_id, usuario_id, sucursal_id
+                ) VALUES (
+                    NOW(), %s, %s, %s, 'EFECTIVO',
+                    %s, 'automatico', %s, %s, %s, %s
+                )
+            """, (tipo, concepto_final, monto, observaciones, referencia_tabla, referencia_id, usuario_id, sucursal_id))
+
+            movimiento_id = cursor.lastrowid
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+            conn.close()
+
         return {'success': True, 'movimiento_id': movimiento_id, 'registered': True}
-        
+
     except Exception as e:
         print(f"Error al registrar movimiento automático: {e}")
         return {'success': False, 'error': str(e)}
@@ -140,19 +144,20 @@ def movimientos_caja():
     # Obtener lista de sucursales para el select (si es admin)
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    cursor.execute("SELECT id, nombre FROM sucursales ORDER BY nombre")
-    sucursales = cursor.fetchall()
-    
-    # Obtener información de la sucursal asignada (para secretarias)
-    sucursal_asignada = None
-    if not es_admin:
-        cursor.execute("SELECT id, nombre FROM sucursales WHERE id = %s", (sucursal_id_usuario,))
-        sucursal_asignada = cursor.fetchone()
-    
-    cursor.close()
-    conn.close()
-    
-    return render_template('caja/movimiento_caja.html', 
+    try:
+        cursor.execute("SELECT id, nombre FROM sucursales ORDER BY nombre")
+        sucursales = cursor.fetchall()
+
+        # Obtener información de la sucursal asignada (para secretarias)
+        sucursal_asignada = None
+        if not es_admin:
+            cursor.execute("SELECT id, nombre FROM sucursales WHERE id = %s", (sucursal_id_usuario,))
+            sucursal_asignada = cursor.fetchone()
+    finally:
+        cursor.close()
+        conn.close()
+
+    return render_template('caja/movimiento_caja.html',
                          sucursales=sucursales, 
                          es_admin=es_admin,
                          sucursal_asignada=sucursal_asignada)
@@ -205,27 +210,31 @@ def crear_movimiento_manual():
         
         conn = get_db_connection()
         cursor = conn.cursor()
-        
-        cursor.execute("""
-            INSERT INTO movimientos_caja (
-                fecha_hora, tipo, concepto, monto, metodo_pago, 
-                observaciones, tipo_movimiento, usuario_id, sucursal_id
-            ) VALUES (
-                NOW(), %s, %s, %s, 'EFECTIVO', %s, 'manual', %s, %s
-            )
-        """, (tipo, concepto, monto, observaciones if observaciones else None, usuario_id, sucursal_id))
-        
-        movimiento_id = cursor.lastrowid
-        conn.commit()
-        cursor.close()
-        conn.close()
-        
+        try:
+            cursor.execute("""
+                INSERT INTO movimientos_caja (
+                    fecha_hora, tipo, concepto, monto, metodo_pago,
+                    observaciones, tipo_movimiento, usuario_id, sucursal_id
+                ) VALUES (
+                    NOW(), %s, %s, %s, 'EFECTIVO', %s, 'manual', %s, %s
+                )
+            """, (tipo, concepto, monto, observaciones if observaciones else None, usuario_id, sucursal_id))
+
+            movimiento_id = cursor.lastrowid
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+            conn.close()
+
         return jsonify({
-            'success': True, 
+            'success': True,
             'message': f'Movimiento de {tipo} registrado exitosamente',
             'movimiento_id': movimiento_id
         })
-        
+
     except ValueError:
         return jsonify({'success': False, 'error': 'Monto inválido'}), 400
     except Exception as e:
@@ -245,69 +254,69 @@ def obtener_detalle_movimiento(movimiento_id):
         # Si es secretaria, solo puede ver movimientos de su sucursal
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        
-        if es_admin:
-            # Admin puede ver cualquier movimiento
-            cursor.execute("""
-                SELECT mc.*, CONCAT(u.nombre, ' ', u.apellido1, ' ', u.apellido2) as usuario_completo,
-                       s.nombre as sucursal_nombre
-                FROM movimientos_caja mc
-                LEFT JOIN usuarios u ON mc.usuario_id = u.id
-                LEFT JOIN sucursales s ON mc.sucursal_id = s.id
-                WHERE mc.id = %s
-            """, (movimiento_id,))
-        else:
-            # Secretaria solo ve movimientos de su sucursal
-            cursor.execute("""
-                SELECT mc.*, CONCAT(u.nombre, ' ', u.apellido1, ' ', u.apellido2) as usuario_completo,
-                       s.nombre as sucursal_nombre
-                FROM movimientos_caja mc
-                LEFT JOIN usuarios u ON mc.usuario_id = u.id
-                LEFT JOIN sucursales s ON mc.sucursal_id = s.id
-                WHERE mc.id = %s AND mc.sucursal_id = %s
-            """, (movimiento_id, sucursal_id_usuario))
-        
-        movimiento = cursor.fetchone()
-        
-        if not movimiento:
-            return jsonify({'success': False, 'error': 'Movimiento no encontrado'}), 404
-        
-        referencia_info = None
-        if movimiento['tipo_movimiento'] == 'automatico' and movimiento['referencia_tabla']:
-            try:
-                if movimiento['referencia_tabla'] == 'prefacturas':
-                    cursor.execute("""
-                        SELECT p.id, p.tipo, p.monto, r.id as renta_id, 
-                               CONCAT(c.nombre, ' ', c.apellido1) as cliente_nombre
-                        FROM prefacturas p
-                        JOIN rentas r ON p.renta_id = r.id
-                        JOIN clientes c ON r.cliente_id = c.id
-                        WHERE p.id = %s
-                    """, (movimiento['referencia_id'],))
-                elif movimiento['referencia_tabla'] == 'notas_cobro_extra':
-                    cursor.execute("""
-                        SELECT nce.id, nce.tipo, nce.total as monto, ne.folio, r.id as renta_id
-                        FROM notas_cobro_extra nce
-                        JOIN notas_entrada ne ON nce.nota_entrada_id = ne.id
-                        JOIN rentas r ON ne.renta_id = r.id
-                        WHERE nce.id = %s
-                    """, (movimiento['referencia_id'],))
-                elif movimiento['referencia_tabla'] == 'notas_cobro_retraso':
-                    cursor.execute("""
-                        SELECT ncr.id, 'retraso' as tipo, ncr.total as monto, ne.folio, r.id as renta_id
-                        FROM notas_cobro_retraso ncr
-                        JOIN notas_entrada ne ON ncr.nota_entrada_id = ne.id
-                        JOIN rentas r ON ne.renta_id = r.id
-                        WHERE ncr.id = %s
-                    """, (movimiento['referencia_id'],))
-                
-                referencia_info = cursor.fetchone()
-            except Exception as e:
-                print(f"Error al obtener información de referencia: {e}")
-        
-        cursor.close()
-        conn.close()
-        
+        try:
+            if es_admin:
+                # Admin puede ver cualquier movimiento
+                cursor.execute("""
+                    SELECT mc.*, CONCAT(u.nombre, ' ', u.apellido1, ' ', u.apellido2) as usuario_completo,
+                           s.nombre as sucursal_nombre
+                    FROM movimientos_caja mc
+                    LEFT JOIN usuarios u ON mc.usuario_id = u.id
+                    LEFT JOIN sucursales s ON mc.sucursal_id = s.id
+                    WHERE mc.id = %s
+                """, (movimiento_id,))
+            else:
+                # Secretaria solo ve movimientos de su sucursal
+                cursor.execute("""
+                    SELECT mc.*, CONCAT(u.nombre, ' ', u.apellido1, ' ', u.apellido2) as usuario_completo,
+                           s.nombre as sucursal_nombre
+                    FROM movimientos_caja mc
+                    LEFT JOIN usuarios u ON mc.usuario_id = u.id
+                    LEFT JOIN sucursales s ON mc.sucursal_id = s.id
+                    WHERE mc.id = %s AND mc.sucursal_id = %s
+                """, (movimiento_id, sucursal_id_usuario))
+
+            movimiento = cursor.fetchone()
+
+            if not movimiento:
+                return jsonify({'success': False, 'error': 'Movimiento no encontrado'}), 404
+
+            referencia_info = None
+            if movimiento['tipo_movimiento'] == 'automatico' and movimiento['referencia_tabla']:
+                try:
+                    if movimiento['referencia_tabla'] == 'prefacturas':
+                        cursor.execute("""
+                            SELECT p.id, p.tipo, p.monto, r.id as renta_id,
+                                   CONCAT(c.nombre, ' ', c.apellido1) as cliente_nombre
+                            FROM prefacturas p
+                            JOIN rentas r ON p.renta_id = r.id
+                            JOIN clientes c ON r.cliente_id = c.id
+                            WHERE p.id = %s
+                        """, (movimiento['referencia_id'],))
+                    elif movimiento['referencia_tabla'] == 'notas_cobro_extra':
+                        cursor.execute("""
+                            SELECT nce.id, nce.tipo, nce.total as monto, ne.folio, r.id as renta_id
+                            FROM notas_cobro_extra nce
+                            JOIN notas_entrada ne ON nce.nota_entrada_id = ne.id
+                            JOIN rentas r ON ne.renta_id = r.id
+                            WHERE nce.id = %s
+                        """, (movimiento['referencia_id'],))
+                    elif movimiento['referencia_tabla'] == 'notas_cobro_retraso':
+                        cursor.execute("""
+                            SELECT ncr.id, 'retraso' as tipo, ncr.total as monto, ne.folio, r.id as renta_id
+                            FROM notas_cobro_retraso ncr
+                            JOIN notas_entrada ne ON ncr.nota_entrada_id = ne.id
+                            JOIN rentas r ON ne.renta_id = r.id
+                            WHERE ncr.id = %s
+                        """, (movimiento['referencia_id'],))
+
+                    referencia_info = cursor.fetchone()
+                except Exception as e:
+                    print(f"Error al obtener información de referencia: {e}")
+        finally:
+            cursor.close()
+            conn.close()
+
         movimiento['fecha_formateada'] = movimiento['fecha_hora'].strftime('%d/%m/%Y')
         movimiento['hora_formateada'] = movimiento['fecha_hora'].strftime('%H:%M:%S')
         movimiento['monto_formateado'] = f"{float(movimiento['monto']):,.2f}"
@@ -371,30 +380,31 @@ def obtener_movimientos():
             params.append(metodo_pago)
         
         where_sql = " AND ".join(where_clauses)
-        
-        cursor.execute(f"""
-            SELECT mc.id, mc.fecha_hora, mc.tipo, mc.concepto, mc.monto, mc.metodo_pago,
-                   mc.numero_seguimiento, mc.observaciones, mc.tipo_movimiento, 
-                   mc.referencia_tabla, mc.referencia_id, mc.created_at,
-                   CONCAT(u.nombre, ' ', u.apellido1) as usuario_nombre
-            FROM movimientos_caja mc
-            LEFT JOIN usuarios u ON mc.usuario_id = u.id
-            WHERE {where_sql}
-            ORDER BY mc.fecha_hora DESC
-        """, params)
-        
-        movimientos = cursor.fetchall()
-        
-        for mov in movimientos:
-            mov['fecha_formateada'] = mov['fecha_hora'].strftime('%d/%m/%Y')
-            mov['hora_formateada'] = mov['fecha_hora'].strftime('%H:%M')
-            mov['monto_formateado'] = f"{float(mov['monto']):,.2f}"
-            
-        cursor.close()
-        conn.close()
-        
+
+        try:
+            cursor.execute(f"""
+                SELECT mc.id, mc.fecha_hora, mc.tipo, mc.concepto, mc.monto, mc.metodo_pago,
+                       mc.numero_seguimiento, mc.observaciones, mc.tipo_movimiento,
+                       mc.referencia_tabla, mc.referencia_id, mc.created_at,
+                       CONCAT(u.nombre, ' ', u.apellido1) as usuario_nombre
+                FROM movimientos_caja mc
+                LEFT JOIN usuarios u ON mc.usuario_id = u.id
+                WHERE {where_sql}
+                ORDER BY mc.fecha_hora DESC
+            """, params)
+
+            movimientos = cursor.fetchall()
+
+            for mov in movimientos:
+                mov['fecha_formateada'] = mov['fecha_hora'].strftime('%d/%m/%Y')
+                mov['hora_formateada'] = mov['fecha_hora'].strftime('%H:%M')
+                mov['monto_formateado'] = f"{float(mov['monto']):,.2f}"
+        finally:
+            cursor.close()
+            conn.close()
+
         return jsonify({'success': True, 'movimientos': movimientos})
-        
+
     except Exception as e:
         print(f"Error al obtener movimientos: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -423,51 +433,51 @@ def obtener_resumen():
             
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        
-        cursor.execute("""
-            SELECT tipo, COALESCE(SUM(monto), 0) as total, COUNT(*) as cantidad
-            FROM movimientos_caja 
-            WHERE sucursal_id = %s AND DATE(fecha_hora) BETWEEN %s AND %s
-            GROUP BY tipo
-        """, (sucursal_id, fecha_inicio, fecha_fin))
-        
-        resultados = cursor.fetchall()
-        
-        total_ingresos = 0.0
-        total_egresos = 0.0
-        count_ingresos = 0
-        count_egresos = 0
-        
-        for resultado in resultados:
-            if resultado['tipo'] == 'ingreso':
-                total_ingresos = float(resultado['total'])
-                count_ingresos = resultado['cantidad']
-            elif resultado['tipo'] == 'egreso':
-                total_egresos = float(resultado['total'])
-                count_egresos = resultado['cantidad']
-        
-        saldo_neto = total_ingresos - total_egresos
-
-        fecha_inicio_dt = datetime.strptime(fecha_inicio, '%Y-%m-%d').date()
-        saldo_inicial_periodo = obtener_saldo_acumulado_hasta(cursor, sucursal_id, fecha_inicio_dt - timedelta(days=1))
-        saldo_final_periodo = saldo_inicial_periodo + total_ingresos - total_egresos
-
-        if fecha_inicio == fecha_fin == date.today().strftime('%Y-%m-%d'):
+        try:
             cursor.execute("""
-                SELECT metodo_pago, tipo, COALESCE(SUM(monto), 0) as total
-                FROM movimientos_caja 
-                WHERE sucursal_id = %s AND DATE(fecha_hora) = %s
-                GROUP BY metodo_pago, tipo
-                ORDER BY metodo_pago, tipo
-            """, (sucursal_id, fecha_inicio))
-            
-            desglose_metodos = cursor.fetchall()
-        else:
-            desglose_metodos = []
-        
-        cursor.close()
-        conn.close()
-        
+                SELECT tipo, COALESCE(SUM(monto), 0) as total, COUNT(*) as cantidad
+                FROM movimientos_caja
+                WHERE sucursal_id = %s AND DATE(fecha_hora) BETWEEN %s AND %s
+                GROUP BY tipo
+            """, (sucursal_id, fecha_inicio, fecha_fin))
+
+            resultados = cursor.fetchall()
+
+            total_ingresos = 0.0
+            total_egresos = 0.0
+            count_ingresos = 0
+            count_egresos = 0
+
+            for resultado in resultados:
+                if resultado['tipo'] == 'ingreso':
+                    total_ingresos = float(resultado['total'])
+                    count_ingresos = resultado['cantidad']
+                elif resultado['tipo'] == 'egreso':
+                    total_egresos = float(resultado['total'])
+                    count_egresos = resultado['cantidad']
+
+            saldo_neto = total_ingresos - total_egresos
+
+            fecha_inicio_dt = datetime.strptime(fecha_inicio, '%Y-%m-%d').date()
+            saldo_inicial_periodo = obtener_saldo_acumulado_hasta(cursor, sucursal_id, fecha_inicio_dt - timedelta(days=1))
+            saldo_final_periodo = saldo_inicial_periodo + total_ingresos - total_egresos
+
+            if fecha_inicio == fecha_fin == date.today().strftime('%Y-%m-%d'):
+                cursor.execute("""
+                    SELECT metodo_pago, tipo, COALESCE(SUM(monto), 0) as total
+                    FROM movimientos_caja
+                    WHERE sucursal_id = %s AND DATE(fecha_hora) = %s
+                    GROUP BY metodo_pago, tipo
+                    ORDER BY metodo_pago, tipo
+                """, (sucursal_id, fecha_inicio))
+
+                desglose_metodos = cursor.fetchall()
+            else:
+                desglose_metodos = []
+        finally:
+            cursor.close()
+            conn.close()
+
         return jsonify({
             'success': True,
             'resumen': {
@@ -512,11 +522,11 @@ def obtener_corte_caja_api():
 
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-
-        corte = obtener_corte_caja(cursor, sucursal_id, fecha)
-
-        cursor.close()
-        conn.close()
+        try:
+            corte = obtener_corte_caja(cursor, sucursal_id, fecha)
+        finally:
+            cursor.close()
+            conn.close()
 
         if corte:
             corte['saldo_sistema'] = float(corte['saldo_sistema'])
@@ -572,43 +582,47 @@ def guardar_corte_caja_api():
 
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
+        try:
+            _asegurar_tablas_corte_caja(cursor)
 
-        _asegurar_tablas_corte_caja(cursor)
+            fecha_dt = datetime.strptime(fecha, '%Y-%m-%d').date()
+            saldo_sistema = obtener_saldo_acumulado_hasta(cursor, sucursal_id, fecha_dt)
+            diferencia = total_contado - saldo_sistema
 
-        fecha_dt = datetime.strptime(fecha, '%Y-%m-%d').date()
-        saldo_sistema = obtener_saldo_acumulado_hasta(cursor, sucursal_id, fecha_dt)
-        diferencia = total_contado - saldo_sistema
-
-        cursor.execute("""
-            SELECT id FROM cortes_caja WHERE sucursal_id = %s AND fecha = %s
-        """, (sucursal_id, fecha))
-        existente = cursor.fetchone()
-
-        if existente:
-            corte_id = existente['id']
             cursor.execute("""
-                UPDATE cortes_caja
-                SET usuario_id = %s, saldo_sistema = %s, total_contado = %s,
-                    diferencia = %s, observaciones = %s
-                WHERE id = %s
-            """, (usuario_id, saldo_sistema, total_contado, diferencia, observaciones or None, corte_id))
-            cursor.execute("DELETE FROM corte_caja_detalle WHERE corte_caja_id = %s", (corte_id,))
-        else:
-            cursor.execute("""
-                INSERT INTO cortes_caja (sucursal_id, fecha, usuario_id, saldo_sistema, total_contado, diferencia, observaciones)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
-            """, (sucursal_id, fecha, usuario_id, saldo_sistema, total_contado, diferencia, observaciones or None))
-            corte_id = cursor.lastrowid
+                SELECT id FROM cortes_caja WHERE sucursal_id = %s AND fecha = %s
+            """, (sucursal_id, fecha))
+            existente = cursor.fetchone()
 
-        for tipo, denominacion, cantidad in filas_validas:
-            cursor.execute("""
-                INSERT INTO corte_caja_detalle (corte_caja_id, tipo, denominacion, cantidad)
-                VALUES (%s, %s, %s, %s)
-            """, (corte_id, tipo, denominacion, cantidad))
+            if existente:
+                corte_id = existente['id']
+                cursor.execute("""
+                    UPDATE cortes_caja
+                    SET usuario_id = %s, saldo_sistema = %s, total_contado = %s,
+                        diferencia = %s, observaciones = %s
+                    WHERE id = %s
+                """, (usuario_id, saldo_sistema, total_contado, diferencia, observaciones or None, corte_id))
+                cursor.execute("DELETE FROM corte_caja_detalle WHERE corte_caja_id = %s", (corte_id,))
+            else:
+                cursor.execute("""
+                    INSERT INTO cortes_caja (sucursal_id, fecha, usuario_id, saldo_sistema, total_contado, diferencia, observaciones)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """, (sucursal_id, fecha, usuario_id, saldo_sistema, total_contado, diferencia, observaciones or None))
+                corte_id = cursor.lastrowid
 
-        conn.commit()
-        cursor.close()
-        conn.close()
+            for tipo, denominacion, cantidad in filas_validas:
+                cursor.execute("""
+                    INSERT INTO corte_caja_detalle (corte_caja_id, tipo, denominacion, cantidad)
+                    VALUES (%s, %s, %s, %s)
+                """, (corte_id, tipo, denominacion, cantidad))
+
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+            conn.close()
 
         return jsonify({
             'success': True,
@@ -647,8 +661,8 @@ def obtener_ingresos_digitales():
             
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        
-        cursor.execute("""
+        try:
+            cursor.execute("""
             SELECT 'Prefactura' as tipo_documento, p.id as documento_id, p.folio,
                    p.fecha_emision as fecha, p.metodo_pago, p.monto, p.numero_seguimiento,
                    CONCAT(c.nombre, ' ', c.apellido1) as cliente_nombre,
@@ -692,52 +706,52 @@ def obtener_ingresos_digitales():
             
             ORDER BY fecha DESC
         """, (fecha_inicio, fecha_fin, sucursal_id, fecha_inicio, fecha_fin, sucursal_id, fecha_inicio, fecha_fin, sucursal_id))
-        
-        ingresos_digitales = cursor.fetchall()
-        
-        cursor.execute("""
-            SELECT metodo_pago, SUM(total_monto) as total, COUNT(*) as cantidad
-            FROM (
-                SELECT p.metodo_pago, p.monto as total_monto
-                FROM prefacturas p JOIN rentas r ON p.renta_id = r.id
-                WHERE p.metodo_pago IN ('T.DÉBITO', 'T.CRÉDITO', 'TRANSFERENCIA')
-                AND DATE(p.fecha_emision) BETWEEN %s AND %s AND r.id_sucursal = %s
-                
-                UNION ALL
-                
-                SELECT nce.metodo_pago, nce.total as total_monto
-                FROM notas_cobro_extra nce 
-                JOIN notas_entrada ne ON nce.nota_entrada_id = ne.id
-                JOIN rentas r ON ne.renta_id = r.id
-                WHERE (nce.metodo_pago IN ('T.DÉBITO', 'T.CRÉDITO', 'TRANSFERENCIA') 
-                       OR nce.metodo_pago IN ('tarjeta_debito', 'tarjeta_credito', 'transferencia'))
-                AND DATE(nce.fecha) BETWEEN %s AND %s AND r.id_sucursal = %s
-                
-                UNION ALL
-                
-                SELECT ncr.metodo_pago, ncr.total as total_monto
-                FROM notas_cobro_retraso ncr
-                JOIN notas_entrada ne ON ncr.nota_entrada_id = ne.id
-                JOIN rentas r ON ne.renta_id = r.id
-                WHERE (ncr.metodo_pago IN ('T.DÉBITO', 'T.CRÉDITO', 'TRANSFERENCIA')
-                       OR ncr.metodo_pago IN ('tarjeta_debito', 'tarjeta_credito', 'transferencia'))
-                AND DATE(ncr.fecha) BETWEEN %s AND %s AND r.id_sucursal = %s
-            ) as todos_ingresos
-            GROUP BY metodo_pago
-        """, (fecha_inicio, fecha_fin, sucursal_id, fecha_inicio, fecha_fin, sucursal_id, fecha_inicio, fecha_fin, sucursal_id))
-        
-        resumen_digital = cursor.fetchall()
-        
-        for ingreso in ingresos_digitales:
-            ingreso['fecha_formateada'] = ingreso['fecha'].strftime('%d/%m/%Y')
-            ingreso['monto_formateado'] = f"{float(ingreso['monto']):,.2f}"
-            
-        for resumen in resumen_digital:
-            resumen['total_formateado'] = f"{float(resumen['total']):,.2f}"
-        
-        cursor.close()
-        conn.close()
-        
+
+            ingresos_digitales = cursor.fetchall()
+
+            cursor.execute("""
+                SELECT metodo_pago, SUM(total_monto) as total, COUNT(*) as cantidad
+                FROM (
+                    SELECT p.metodo_pago, p.monto as total_monto
+                    FROM prefacturas p JOIN rentas r ON p.renta_id = r.id
+                    WHERE p.metodo_pago IN ('T.DÉBITO', 'T.CRÉDITO', 'TRANSFERENCIA')
+                    AND DATE(p.fecha_emision) BETWEEN %s AND %s AND r.id_sucursal = %s
+
+                    UNION ALL
+
+                    SELECT nce.metodo_pago, nce.total as total_monto
+                    FROM notas_cobro_extra nce
+                    JOIN notas_entrada ne ON nce.nota_entrada_id = ne.id
+                    JOIN rentas r ON ne.renta_id = r.id
+                    WHERE (nce.metodo_pago IN ('T.DÉBITO', 'T.CRÉDITO', 'TRANSFERENCIA')
+                           OR nce.metodo_pago IN ('tarjeta_debito', 'tarjeta_credito', 'transferencia'))
+                    AND DATE(nce.fecha) BETWEEN %s AND %s AND r.id_sucursal = %s
+
+                    UNION ALL
+
+                    SELECT ncr.metodo_pago, ncr.total as total_monto
+                    FROM notas_cobro_retraso ncr
+                    JOIN notas_entrada ne ON ncr.nota_entrada_id = ne.id
+                    JOIN rentas r ON ne.renta_id = r.id
+                    WHERE (ncr.metodo_pago IN ('T.DÉBITO', 'T.CRÉDITO', 'TRANSFERENCIA')
+                           OR ncr.metodo_pago IN ('tarjeta_debito', 'tarjeta_credito', 'transferencia'))
+                    AND DATE(ncr.fecha) BETWEEN %s AND %s AND r.id_sucursal = %s
+                ) as todos_ingresos
+                GROUP BY metodo_pago
+            """, (fecha_inicio, fecha_fin, sucursal_id, fecha_inicio, fecha_fin, sucursal_id, fecha_inicio, fecha_fin, sucursal_id))
+
+            resumen_digital = cursor.fetchall()
+
+            for ingreso in ingresos_digitales:
+                ingreso['fecha_formateada'] = ingreso['fecha'].strftime('%d/%m/%Y')
+                ingreso['monto_formateado'] = f"{float(ingreso['monto']):,.2f}"
+
+            for resumen in resumen_digital:
+                resumen['total_formateado'] = f"{float(resumen['total']):,.2f}"
+        finally:
+            cursor.close()
+            conn.close()
+
         return jsonify({
             'success': True,
             'ingresos_digitales': ingresos_digitales,
@@ -777,90 +791,90 @@ def generar_pdf_movimientos():
             
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        
-        # Obtener información de la sucursal
-        cursor.execute("""
-            SELECT nombre, direccion
-            FROM sucursales 
-            WHERE id = %s
-        """, (sucursal_id,))
-        sucursal = cursor.fetchone()
-        
-        # Obtener información del usuario
-        usuario_id = session.get('user_id')
-        usuario_nombre = "USUARIO NO IDENTIFICADO"
-        if usuario_id:
+        try:
+            # Obtener información de la sucursal
             cursor.execute("""
-                SELECT CONCAT(nombre, ' ', apellido1, ' ', apellido2) as nombre_completo
-                FROM usuarios 
+                SELECT nombre, direccion
+                FROM sucursales
                 WHERE id = %s
-            """, (usuario_id,))
-            usuario_row = cursor.fetchone()
-            if usuario_row:
-                usuario_nombre = usuario_row['nombre_completo'].upper()
-        
-        # Construir filtros
-        where_clauses = ["mc.sucursal_id = %s", "DATE(mc.fecha_hora) BETWEEN %s AND %s"]
-        params = [sucursal_id, fecha_inicio, fecha_fin]
-        
-        if tipo:
-            where_clauses.append("mc.tipo = %s")
-            params.append(tipo)
-            
-        if tipo_movimiento:
-            where_clauses.append("mc.tipo_movimiento = %s")
-            params.append(tipo_movimiento)
-        
-        where_sql = " AND ".join(where_clauses)
-        
-        # Obtener movimientos
-        cursor.execute(f"""
-            SELECT mc.id, mc.fecha_hora, mc.tipo, mc.concepto, mc.monto, mc.metodo_pago,
-                   mc.numero_seguimiento, mc.observaciones, mc.tipo_movimiento,
-                   CONCAT(u.nombre, ' ', u.apellido1) as usuario_nombre
-            FROM movimientos_caja mc
-            LEFT JOIN usuarios u ON mc.usuario_id = u.id
-            WHERE {where_sql}
-            ORDER BY mc.fecha_hora DESC
-        """, params)
-        
-        movimientos = cursor.fetchall()
-        
-        # Obtener resumen
-        cursor.execute("""
-            SELECT tipo, COALESCE(SUM(monto), 0) as total, COUNT(*) as cantidad
-            FROM movimientos_caja 
-            WHERE sucursal_id = %s AND DATE(fecha_hora) BETWEEN %s AND %s
-            GROUP BY tipo
-        """, (sucursal_id, fecha_inicio, fecha_fin))
-        
-        resultados_resumen = cursor.fetchall()
-        
-        total_ingresos = 0.0
-        total_egresos = 0.0
-        count_ingresos = 0
-        count_egresos = 0
-        
-        for resultado in resultados_resumen:
-            if resultado['tipo'] == 'ingreso':
-                total_ingresos = float(resultado['total'])
-                count_ingresos = resultado['cantidad']
-            elif resultado['tipo'] == 'egreso':
-                total_egresos = float(resultado['total'])
-                count_egresos = resultado['cantidad']
-        
-        saldo_neto = total_ingresos - total_egresos
+            """, (sucursal_id,))
+            sucursal = cursor.fetchone()
 
-        fecha_inicio_dt = datetime.strptime(fecha_inicio, '%Y-%m-%d').date()
-        saldo_inicial_periodo = obtener_saldo_acumulado_hasta(cursor, sucursal_id, fecha_inicio_dt - timedelta(days=1))
-        saldo_final_periodo = saldo_inicial_periodo + total_ingresos - total_egresos
+            # Obtener información del usuario
+            usuario_id = session.get('user_id')
+            usuario_nombre = "USUARIO NO IDENTIFICADO"
+            if usuario_id:
+                cursor.execute("""
+                    SELECT CONCAT(nombre, ' ', apellido1, ' ', apellido2) as nombre_completo
+                    FROM usuarios
+                    WHERE id = %s
+                """, (usuario_id,))
+                usuario_row = cursor.fetchone()
+                if usuario_row:
+                    usuario_nombre = usuario_row['nombre_completo'].upper()
 
-        # El corte de billetes/monedas es un cierre de UN solo día -- si el
-        # reporte cubre un rango, no aplica y se omite del PDF.
-        corte = obtener_corte_caja(cursor, sucursal_id, fecha_inicio) if fecha_inicio == fecha_fin else None
+            # Construir filtros
+            where_clauses = ["mc.sucursal_id = %s", "DATE(mc.fecha_hora) BETWEEN %s AND %s"]
+            params = [sucursal_id, fecha_inicio, fecha_fin]
 
-        cursor.close()
-        conn.close()
+            if tipo:
+                where_clauses.append("mc.tipo = %s")
+                params.append(tipo)
+
+            if tipo_movimiento:
+                where_clauses.append("mc.tipo_movimiento = %s")
+                params.append(tipo_movimiento)
+
+            where_sql = " AND ".join(where_clauses)
+
+            # Obtener movimientos
+            cursor.execute(f"""
+                SELECT mc.id, mc.fecha_hora, mc.tipo, mc.concepto, mc.monto, mc.metodo_pago,
+                       mc.numero_seguimiento, mc.observaciones, mc.tipo_movimiento,
+                       CONCAT(u.nombre, ' ', u.apellido1) as usuario_nombre
+                FROM movimientos_caja mc
+                LEFT JOIN usuarios u ON mc.usuario_id = u.id
+                WHERE {where_sql}
+                ORDER BY mc.fecha_hora DESC
+            """, params)
+
+            movimientos = cursor.fetchall()
+
+            # Obtener resumen
+            cursor.execute("""
+                SELECT tipo, COALESCE(SUM(monto), 0) as total, COUNT(*) as cantidad
+                FROM movimientos_caja
+                WHERE sucursal_id = %s AND DATE(fecha_hora) BETWEEN %s AND %s
+                GROUP BY tipo
+            """, (sucursal_id, fecha_inicio, fecha_fin))
+
+            resultados_resumen = cursor.fetchall()
+
+            total_ingresos = 0.0
+            total_egresos = 0.0
+            count_ingresos = 0
+            count_egresos = 0
+
+            for resultado in resultados_resumen:
+                if resultado['tipo'] == 'ingreso':
+                    total_ingresos = float(resultado['total'])
+                    count_ingresos = resultado['cantidad']
+                elif resultado['tipo'] == 'egreso':
+                    total_egresos = float(resultado['total'])
+                    count_egresos = resultado['cantidad']
+
+            saldo_neto = total_ingresos - total_egresos
+
+            fecha_inicio_dt = datetime.strptime(fecha_inicio, '%Y-%m-%d').date()
+            saldo_inicial_periodo = obtener_saldo_acumulado_hasta(cursor, sucursal_id, fecha_inicio_dt - timedelta(days=1))
+            saldo_final_periodo = saldo_inicial_periodo + total_ingresos - total_egresos
+
+            # El corte de billetes/monedas es un cierre de UN solo día -- si el
+            # reporte cubre un rango, no aplica y se omite del PDF.
+            corte = obtener_corte_caja(cursor, sucursal_id, fecha_inicio) if fecha_inicio == fecha_fin else None
+        finally:
+            cursor.close()
+            conn.close()
 
         # --- GENERAR PDF ---
         packet = BytesIO()
