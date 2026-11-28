@@ -328,60 +328,60 @@ def guardar_cobro_retraso(renta_id):
 def generar_pdf_cobro_retraso(cobro_retraso_id):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
+    try:
 
-    # Obtener datos completos del cobro de retraso
-    cursor.execute("""
-        SELECT ncr.*, ne.folio as folio_entrada, ne.renta_id,
-               r.fecha_entrada, r.fecha_salida, r.direccion_obra,
-               r.traslado, r.costo_traslado, r.id_sucursal,
-               CONCAT(c.nombre, ' ', c.apellido1, ' ', c.apellido2) AS cliente_nombre,
-               c.codigo_cliente, c.telefono, c.correo, c.calle, c.numero_exterior, 
-               c.numero_interior, c.entre_calles, c.colonia, c.codigo_postal,    
-               c.municipio, c.estado, c.rfc
-        FROM notas_cobro_retraso ncr
-        JOIN notas_entrada ne ON ncr.nota_entrada_id = ne.id
-        JOIN rentas r ON ne.renta_id = r.id
-        JOIN clientes c ON r.cliente_id = c.id
-        WHERE ncr.id = %s
-    """, (cobro_retraso_id,))
-    cobro = cursor.fetchone()
+        # Obtener datos completos del cobro de retraso
+        cursor.execute("""
+            SELECT ncr.*, ne.folio as folio_entrada, ne.renta_id,
+                   r.fecha_entrada, r.fecha_salida, r.direccion_obra,
+                   r.traslado, r.costo_traslado, r.id_sucursal,
+                   CONCAT(c.nombre, ' ', c.apellido1, ' ', c.apellido2) AS cliente_nombre,
+                   c.codigo_cliente, c.telefono, c.correo, c.calle, c.numero_exterior, 
+                   c.numero_interior, c.entre_calles, c.colonia, c.codigo_postal,    
+                   c.municipio, c.estado, c.rfc
+            FROM notas_cobro_retraso ncr
+            JOIN notas_entrada ne ON ncr.nota_entrada_id = ne.id
+            JOIN rentas r ON ne.renta_id = r.id
+            JOIN clientes c ON r.cliente_id = c.id
+            WHERE ncr.id = %s
+        """, (cobro_retraso_id,))
+        cobro = cursor.fetchone()
 
-    if not cobro:
+        if not cobro:
+            return "Cobro de retraso no encontrado", 404
+
+        # Obtener detalles del cobro de retraso (no de la renta original)
+        cursor.execute("""
+            SELECT nombre_producto, cantidad, dias_retraso, precio_unitario, subtotal
+            FROM notas_cobro_retraso_detalle
+            WHERE cobro_retraso_id = %s
+        """, (cobro_retraso_id,))
+        detalles = cursor.fetchall()
+
+        # Obtener plantilla_renta de la sucursal
+        plantilla_renta = None
+        if cobro.get('id_sucursal'):
+            cursor.execute("SELECT plantilla_renta FROM sucursales WHERE id = %s", (cobro['id_sucursal'],))
+            sucursal_row = cursor.fetchone()
+            if sucursal_row and sucursal_row.get('plantilla_renta'):
+                plantilla_renta = sucursal_row['plantilla_renta']
+
+        # Obtener datos del usuario actual
+        usuario_id = session.get('user_id')
+        usuario_nombre = "USUARIO NO IDENTIFICADO"
+        if usuario_id:
+            cursor.execute("""
+                SELECT CONCAT(nombre, ' ', apellido1, ' ', apellido2) as nombre_completo
+                FROM usuarios 
+                WHERE id = %s
+            """, (usuario_id,))
+            usuario_row = cursor.fetchone()
+            if usuario_row:
+                usuario_nombre = usuario_row['nombre_completo'].upper()
+
+    finally:
         cursor.close()
         conn.close()
-        return "Cobro de retraso no encontrado", 404
-
-    # Obtener detalles del cobro de retraso (no de la renta original)
-    cursor.execute("""
-        SELECT nombre_producto, cantidad, dias_retraso, precio_unitario, subtotal
-        FROM notas_cobro_retraso_detalle
-        WHERE cobro_retraso_id = %s
-    """, (cobro_retraso_id,))
-    detalles = cursor.fetchall()
-
-    # Obtener plantilla_renta de la sucursal
-    plantilla_renta = None
-    if cobro.get('id_sucursal'):
-        cursor.execute("SELECT plantilla_renta FROM sucursales WHERE id = %s", (cobro['id_sucursal'],))
-        sucursal_row = cursor.fetchone()
-        if sucursal_row and sucursal_row.get('plantilla_renta'):
-            plantilla_renta = sucursal_row['plantilla_renta']
-
-    # Obtener datos del usuario actual
-    usuario_id = session.get('user_id')
-    usuario_nombre = "USUARIO NO IDENTIFICADO"
-    if usuario_id:
-        cursor.execute("""
-            SELECT CONCAT(nombre, ' ', apellido1, ' ', apellido2) as nombre_completo
-            FROM usuarios 
-            WHERE id = %s
-        """, (usuario_id,))
-        usuario_row = cursor.fetchone()
-        if usuario_row:
-            usuario_nombre = usuario_row['nombre_completo'].upper()
-
-    cursor.close()
-    conn.close()
     
     # --- GENERAR PDF COMPLETO ---
     packet = BytesIO()

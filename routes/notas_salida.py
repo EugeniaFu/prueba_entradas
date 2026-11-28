@@ -25,122 +25,116 @@ notas_salida_bp = Blueprint('notas_salida', __name__, url_prefix='/notas_salida'
 def preview_nota_salida(renta_id):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
+    try:
 
-    # Obtener sucursal de la renta primero
-    cursor.execute("SELECT id_sucursal FROM rentas WHERE id = %s", (renta_id,))
-    sucursal_row = cursor.fetchone()
-    if not sucursal_row:
-        cursor.close()
-        conn.close()
-        return jsonify({'error': 'Renta no encontrada'}), 404
+        # Obtener sucursal de la renta primero
+        cursor.execute("SELECT id_sucursal FROM rentas WHERE id = %s", (renta_id,))
+        sucursal_row = cursor.fetchone()
+        if not sucursal_row:
+            return jsonify({'error': 'Renta no encontrada'}), 404
 
-    sucursal_id = sucursal_row['id_sucursal']
+        sucursal_id = sucursal_row['id_sucursal']
 
-    # Verificar si ya existe una nota de salida y si la entrega fue finalizada
-    cursor.execute("""
-        SELECT id, es_entrega_parcial FROM notas_salida
-        WHERE renta_id = %s ORDER BY id DESC LIMIT 1
-    """, (renta_id,))
-    ultima_nota_salida = cursor.fetchone()
-
-    if ultima_nota_salida is not None and not ultima_nota_salida['es_entrega_parcial']:
-        cursor.close()
-        conn.close()
-        return jsonify({'error': 'Entrega finalizada', 'message': 'No se pueden generar más notas de salida para esta renta.'}), 409
-
-    # Folio consecutivo por sucursal
-    folio_siguiente = obtener_siguiente_folio_nota_sucursal(cursor, sucursal_id)
-    folio = str(folio_siguiente).zfill(5)
-
-    # 2. Datos de la renta y cliente
-    cursor.execute("""
-        SELECT r.fecha_salida, r.fecha_entrada, r.direccion_obra, r.traslado,
-               c.nombre, c.apellido1, c.apellido2, c.telefono
-        FROM rentas r
-        JOIN clientes c ON r.cliente_id = c.id
-        WHERE r.id = %s
-    """, (renta_id,))
-    renta = cursor.fetchone()
-    if not renta:
-        cursor.close()
-        conn.close()
-        return jsonify({'error': 'Renta no encontrada'}), 404
-
-    # 3. Periodo
-    fecha_salida = renta['fecha_salida'].strftime('%d/%m/%Y') if renta['fecha_salida'] else '--/--/----'
-    if renta['fecha_entrada']:
-        fecha_entrada = renta['fecha_entrada'].strftime('%d/%m/%Y')
-        periodo = f"{fecha_salida} a {fecha_entrada}"
-    else:
-        periodo = f"{fecha_salida} a indefinido"
-
-    # 4. Desglose de piezas a entregar
-    cursor.execute("""
-        SELECT rd.id_producto, rd.cantidad
-        FROM renta_detalle rd
-        WHERE rd.renta_id = %s
-    """, (renta_id,))
-    productos = cursor.fetchall()
-
-    piezas_dict = {}
-    for prod in productos:
-        id_producto = prod['id_producto']
-        cantidad_producto = prod['cantidad']
-        # Busca las piezas asociadas a este producto
+        # Verificar si ya existe una nota de salida y si la entrega fue finalizada
         cursor.execute("""
-            SELECT pp.id_pieza, pz.nombre_pieza, pp.cantidad
-            FROM producto_piezas pp
-            JOIN piezas pz ON pp.id_pieza = pz.id_pieza
-            WHERE pp.id_producto = %s
-        """, (id_producto,))
-        piezas = cursor.fetchall()
-        for pieza in piezas:
-            id_pieza = pieza['id_pieza']
-            nombre_pieza = pieza['nombre_pieza']
-            cantidad_pieza = pieza['cantidad'] * cantidad_producto
-            if id_pieza in piezas_dict:
-                piezas_dict[id_pieza]['cantidad'] += cantidad_pieza
-            else:
-                piezas_dict[id_pieza] = {
-                    'id_pieza': id_pieza,
-                    'nombre_pieza': nombre_pieza,
-                    'cantidad': cantidad_pieza
-                }
-
-    # 5. Consultar inventario disponible en la sucursal para cada pieza
-    for id_pieza in piezas_dict:
-        cursor.execute("""
-            SELECT IFNULL(disponibles, 0) AS disponibles
-            FROM inventario_sucursal
-            WHERE id_sucursal = %s AND id_pieza = %s
-        """, (sucursal_id, id_pieza))
-        inventario_row = cursor.fetchone()
-        disponibles = inventario_row['disponibles'] if inventario_row else 0
-        piezas_dict[id_pieza]['disponibles'] = disponibles
-
-    # Si hay entregas previas (parciales), mostrar solo la cantidad restante
-    if ultima_nota_salida:
-        cursor.execute("""
-            SELECT nsd.id_pieza, SUM(nsd.cantidad) AS ya_entregado
-            FROM notas_salida ns
-            JOIN notas_salida_detalle nsd ON ns.id = nsd.nota_salida_id
-            WHERE ns.renta_id = %s
-            GROUP BY nsd.id_pieza
+            SELECT id, es_entrega_parcial FROM notas_salida
+            WHERE renta_id = %s ORDER BY id DESC LIMIT 1
         """, (renta_id,))
-        for row in cursor.fetchall():
-            id_pieza = row['id_pieza']
-            if id_pieza in piezas_dict:
-                piezas_dict[id_pieza]['cantidad'] -= row['ya_entregado']
-        piezas_dict = {k: v for k, v in piezas_dict.items() if v['cantidad'] > 0}
-        if not piezas_dict:
-            cursor.close()
-            conn.close()
-            return jsonify({'error': 'Sin piezas pendientes', 'message': 'Todo el equipo de esta renta ya fue entregado.'}), 409
+        ultima_nota_salida = cursor.fetchone()
 
-    piezas_list = list(piezas_dict.values())
+        if ultima_nota_salida is not None and not ultima_nota_salida['es_entrega_parcial']:
+            return jsonify({'error': 'Entrega finalizada', 'message': 'No se pueden generar más notas de salida para esta renta.'}), 409
 
-    cursor.close()
-    conn.close()
+        # Folio consecutivo por sucursal
+        folio_siguiente = obtener_siguiente_folio_nota_sucursal(cursor, sucursal_id)
+        folio = str(folio_siguiente).zfill(5)
+
+        # 2. Datos de la renta y cliente
+        cursor.execute("""
+            SELECT r.fecha_salida, r.fecha_entrada, r.direccion_obra, r.traslado,
+                   c.nombre, c.apellido1, c.apellido2, c.telefono
+            FROM rentas r
+            JOIN clientes c ON r.cliente_id = c.id
+            WHERE r.id = %s
+        """, (renta_id,))
+        renta = cursor.fetchone()
+        if not renta:
+            return jsonify({'error': 'Renta no encontrada'}), 404
+
+        # 3. Periodo
+        fecha_salida = renta['fecha_salida'].strftime('%d/%m/%Y') if renta['fecha_salida'] else '--/--/----'
+        if renta['fecha_entrada']:
+            fecha_entrada = renta['fecha_entrada'].strftime('%d/%m/%Y')
+            periodo = f"{fecha_salida} a {fecha_entrada}"
+        else:
+            periodo = f"{fecha_salida} a indefinido"
+
+        # 4. Desglose de piezas a entregar
+        cursor.execute("""
+            SELECT rd.id_producto, rd.cantidad
+            FROM renta_detalle rd
+            WHERE rd.renta_id = %s
+        """, (renta_id,))
+        productos = cursor.fetchall()
+
+        piezas_dict = {}
+        for prod in productos:
+            id_producto = prod['id_producto']
+            cantidad_producto = prod['cantidad']
+            # Busca las piezas asociadas a este producto
+            cursor.execute("""
+                SELECT pp.id_pieza, pz.nombre_pieza, pp.cantidad
+                FROM producto_piezas pp
+                JOIN piezas pz ON pp.id_pieza = pz.id_pieza
+                WHERE pp.id_producto = %s
+            """, (id_producto,))
+            piezas = cursor.fetchall()
+            for pieza in piezas:
+                id_pieza = pieza['id_pieza']
+                nombre_pieza = pieza['nombre_pieza']
+                cantidad_pieza = pieza['cantidad'] * cantidad_producto
+                if id_pieza in piezas_dict:
+                    piezas_dict[id_pieza]['cantidad'] += cantidad_pieza
+                else:
+                    piezas_dict[id_pieza] = {
+                        'id_pieza': id_pieza,
+                        'nombre_pieza': nombre_pieza,
+                        'cantidad': cantidad_pieza
+                    }
+
+        # 5. Consultar inventario disponible en la sucursal para cada pieza
+        for id_pieza in piezas_dict:
+            cursor.execute("""
+                SELECT IFNULL(disponibles, 0) AS disponibles
+                FROM inventario_sucursal
+                WHERE id_sucursal = %s AND id_pieza = %s
+            """, (sucursal_id, id_pieza))
+            inventario_row = cursor.fetchone()
+            disponibles = inventario_row['disponibles'] if inventario_row else 0
+            piezas_dict[id_pieza]['disponibles'] = disponibles
+
+        # Si hay entregas previas (parciales), mostrar solo la cantidad restante
+        if ultima_nota_salida:
+            cursor.execute("""
+                SELECT nsd.id_pieza, SUM(nsd.cantidad) AS ya_entregado
+                FROM notas_salida ns
+                JOIN notas_salida_detalle nsd ON ns.id = nsd.nota_salida_id
+                WHERE ns.renta_id = %s
+                GROUP BY nsd.id_pieza
+            """, (renta_id,))
+            for row in cursor.fetchall():
+                id_pieza = row['id_pieza']
+                if id_pieza in piezas_dict:
+                    piezas_dict[id_pieza]['cantidad'] -= row['ya_entregado']
+            piezas_dict = {k: v for k, v in piezas_dict.items() if v['cantidad'] > 0}
+            if not piezas_dict:
+                return jsonify({'error': 'Sin piezas pendientes', 'message': 'Todo el equipo de esta renta ya fue entregado.'}), 409
+
+        piezas_list = list(piezas_dict.values())
+
+    finally:
+        cursor.close()
+        conn.close()
 
     return jsonify({
         'folio': folio,
@@ -160,17 +154,19 @@ def preview_nota_salida(renta_id):
 def listar_cargadores():
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    cursor.execute("""
-        SELECT ch.id, ch.nombre_completo,
-               s.nombre AS sucursal_nombre
-        FROM choferes ch
-        LEFT JOIN sucursales s ON ch.id_sucursal = s.id
-        WHERE ch.activo = 1
-        ORDER BY ch.nombre_completo
-    """)
-    cargadores = cursor.fetchall()
-    cursor.close()
-    conn.close()
+    try:
+        cursor.execute("""
+            SELECT ch.id, ch.nombre_completo,
+                   s.nombre AS sucursal_nombre
+            FROM choferes ch
+            LEFT JOIN sucursales s ON ch.id_sucursal = s.id
+            WHERE ch.activo = 1
+            ORDER BY ch.nombre_completo
+        """)
+        cargadores = cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
     return jsonify(cargadores)
 
 
@@ -337,7 +333,6 @@ def crear_nota_salida(renta_id):
 def generar_pdf_nota_salida(nota_salida_id):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    
     try:
         # Obtener datos completos de la nota de salida, incluyendo la plantilla de la sucursal
         cursor.execute("""
@@ -357,37 +352,37 @@ def generar_pdf_nota_salida(nota_salida_id):
         """, (nota_salida_id,))
         nota = cursor.fetchone()
 
-        if not nota:
-            cursor.close()
-            conn.close()
-            return "Nota de salida no encontrada", 404
-
-        # Obtener piezas de la nota de salida
-        cursor.execute("""
-            SELECT nsd.cantidad, p.nombre_pieza
-            FROM notas_salida_detalle nsd
-            JOIN piezas p ON nsd.id_pieza = p.id_pieza
-            WHERE nsd.nota_salida_id = %s
-            ORDER BY p.nombre_pieza
-        """, (nota_salida_id,))
-        piezas = cursor.fetchall()
-
-        # Obtener datos del usuario actual
-        usuario_id = session.get('user_id')
-        usuario_nombre = "USUARIO NO IDENTIFICADO"
-        if usuario_id:
+        if nota:
+            # Obtener piezas de la nota de salida
             cursor.execute("""
-                SELECT CONCAT(nombre, ' ', apellido1, ' ', apellido2) as nombre_completo
-                FROM usuarios 
-                WHERE id = %s
-            """, (usuario_id,))
-            usuario_row = cursor.fetchone()
-            if usuario_row:
-                usuario_nombre = usuario_row['nombre_completo'].upper()
-        
+                SELECT nsd.cantidad, p.nombre_pieza
+                FROM notas_salida_detalle nsd
+                JOIN piezas p ON nsd.id_pieza = p.id_pieza
+                WHERE nsd.nota_salida_id = %s
+                ORDER BY p.nombre_pieza
+            """, (nota_salida_id,))
+            piezas = cursor.fetchall()
+
+            # Obtener datos del usuario actual
+            usuario_id = session.get('user_id')
+            usuario_nombre = "USUARIO NO IDENTIFICADO"
+            if usuario_id:
+                cursor.execute("""
+                    SELECT CONCAT(nombre, ' ', apellido1, ' ', apellido2) as nombre_completo
+                    FROM usuarios
+                    WHERE id = %s
+                """, (usuario_id,))
+                usuario_row = cursor.fetchone()
+                if usuario_row:
+                    usuario_nombre = usuario_row['nombre_completo'].upper()
+    finally:
         cursor.close()
         conn.close()
-        
+
+    if not nota:
+        return "Nota de salida no encontrada", 404
+
+    try:
         # --- GENERAR PDF COMPLETO ---
         packet = BytesIO()
         can = canvas.Canvas(packet, pagesize=letter)
@@ -623,12 +618,7 @@ def generar_pdf_nota_salida(nota_salida_id):
             download_name=filename,
             mimetype='application/pdf'
         )
-    
     except Exception as e:
-        if cursor:
-            cursor.close()
-        if conn:
-            conn.close()
         return f"Error al generar PDF: {str(e)}", 500
 
 
@@ -638,17 +628,18 @@ def generar_pdf_nota_salida(nota_salida_id):
 def generar_pdf_nota_salida_por_renta(renta_id):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
+    try:
+        cursor.execute("""
+            SELECT id FROM notas_salida
+            WHERE renta_id = %s
+            ORDER BY id DESC
+            LIMIT 1
+        """, (renta_id,))
 
-    cursor.execute("""
-        SELECT id FROM notas_salida 
-        WHERE renta_id = %s 
-        ORDER BY id DESC 
-        LIMIT 1
-    """, (renta_id,))
-    
-    nota = cursor.fetchone()
-    cursor.close()
-    conn.close()
+        nota = cursor.fetchone()
+    finally:
+        cursor.close()
+        conn.close()
 
     if not nota:
         return f"No hay nota de salida para la renta {renta_id}", 404

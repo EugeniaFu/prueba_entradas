@@ -125,150 +125,148 @@ def editar_renta(renta_id):
 def modulo_rentas(sucursal_id=None):
     conn = get_db_connection()
     cursor = conn.cursor()
+    try:
 
-    sucursal_id_usuario = session.get('sucursal_id')
+        sucursal_id_usuario = session.get('sucursal_id')
     
-    sucursales = RentasService.obtener_sucursales() if sucursal_id_usuario is None else []
+        sucursales = RentasService.obtener_sucursales() if sucursal_id_usuario is None else []
     
-    if sucursal_id:
-        request.args = request.args.copy()
-        sucursal_filtro = str(sucursal_id)
-    else:
-        sucursal_filtro = request.args.get('sucursal_id')
+        if sucursal_id:
+            request.args = request.args.copy()
+            sucursal_filtro = str(sucursal_id)
+        else:
+            sucursal_filtro = request.args.get('sucursal_id')
         
-    sucursal_actual = None
+        sucursal_actual = None
     
-    if sucursal_id_usuario is None:
-        if sucursal_filtro and sucursal_filtro != 'todas':
-            try:
-                sucursal_filtro = int(sucursal_filtro)
-                cursor.execute("SELECT nombre FROM sucursales WHERE id = %s", (sucursal_filtro,))
-                row = cursor.fetchone()
-                sucursal_actual = {'id': sucursal_filtro, 'nombre': row[0] if row else 'Desconocida'}
-            except (ValueError, TypeError):
-                sucursal_filtro = None
+        if sucursal_id_usuario is None:
+            if sucursal_filtro and sucursal_filtro != 'todas':
+                try:
+                    sucursal_filtro = int(sucursal_filtro)
+                    cursor.execute("SELECT nombre FROM sucursales WHERE id = %s", (sucursal_filtro,))
+                    row = cursor.fetchone()
+                    sucursal_actual = {'id': sucursal_filtro, 'nombre': row[0] if row else 'Desconocida'}
+                except (ValueError, TypeError):
+                    sucursal_filtro = None
                 
-        elif sucursal_filtro == 'todas':
-            sucursal_actual = {'id': 'todas', 'nombre': 'Todas las Sucursales'}
+            elif sucursal_filtro == 'todas':
+                sucursal_actual = {'id': 'todas', 'nombre': 'Todas las Sucursales'}
         
-        # Si el admin entra a /rentas/ sin especificar sucursal, lo redirigimos a su sucursal base
-        if not sucursal_filtro:
-            cursor.close()
-            conn.close()
-            return redirect(url_for('rentas.modulo_rentas', sucursal_id=sucursal_id_usuario))
-    else:
-        sucursal_filtro = sucursal_id_usuario
-        cursor.execute("SELECT nombre FROM sucursales WHERE id = %s", (sucursal_id_usuario,))
-        row = cursor.fetchone()
-        sucursal_actual = {'id': sucursal_id_usuario, 'nombre': row[0] if row else 'Mi Sucursal'}
+            # Si el admin entra a /rentas/ sin especificar sucursal, lo redirigimos a su sucursal base
+            if not sucursal_filtro:
+                return redirect(url_for('rentas.modulo_rentas', sucursal_id=sucursal_id_usuario))
+        else:
+            sucursal_filtro = sucursal_id_usuario
+            cursor.execute("SELECT nombre FROM sucursales WHERE id = %s", (sucursal_id_usuario,))
+            row = cursor.fetchone()
+            sucursal_actual = {'id': sucursal_id_usuario, 'nombre': row[0] if row else 'Mi Sucursal'}
 
-    # Si no se especifica sucursal_id para un usuario normal, redirigirlo a la url con ID
-    if not sucursal_filtro and sucursal_id_usuario is not None:
+        # Si no se especifica sucursal_id para un usuario normal, redirigirlo a la url con ID
+        if not sucursal_filtro and sucursal_id_usuario is not None:
+            return redirect(url_for('rentas.modulo_rentas', sucursal_id=sucursal_id_usuario))
+
+        # ---- OBTENER RENTAS A TRAVÉS DEL SERVICE ----
+        sucursal_para_servicio = sucursal_actual['id'] if sucursal_actual['id'] != 'todas' else 'todas'
+        es_admin = (sucursal_id_usuario is None)
+        rentas_crudas = RentasService.obtener_rentas_por_sucursal_y_estado(sucursal_para_servicio, es_admin, 'activas')
+        rentas_pagadas_crudas = RentasService.obtener_rentas_por_sucursal_y_estado(sucursal_para_servicio, es_admin, 'pagadas')
+
+        rentas = rentas_crudas
+        rentas_pagadas = rentas_pagadas_crudas
+
+        detalles = []
+        productos_por_renta = {}
+        rentas_con_productos = rentas + rentas_pagadas
+    
+        if rentas_con_productos:
+            renta_ids = [str(renta[0]) for renta in rentas_con_productos]
+            if renta_ids:
+                format_strings = ','.join(['%s'] * len(renta_ids))
+                cursor.execute(f"""
+                    SELECT d.renta_id, p.nombre, d.cantidad, d.id_producto, p.tipo
+                    FROM renta_detalle d
+                    JOIN productos p ON d.id_producto = p.id_producto
+                    WHERE d.renta_id IN ({format_strings})
+                """, tuple(renta_ids))
+                detalles = cursor.fetchall()
+                for renta_id, nombre, cantidad, id_producto, tipo in detalles:
+                    productos_por_renta.setdefault(renta_id, []).append(f"{nombre} x{cantidad}")
+
+        # Clientes a los que se les puede rentar (activos y no betados)
+        clientes = ClienteService.obtener_clientes_para_renta()
+
+        # Productos y precios
+        cursor.execute("""
+            SELECT p.id_producto, p.nombre, 
+                   pp.precio_dia, pp.precio_14_dias, pp.precio_29_dias, pp.precio_30_dias, p.precio_unico
+            FROM productos p
+            JOIN producto_precios pp ON p.id_producto = pp.id_producto
+            WHERE p.estatus = 'activo'
+            ORDER BY p.nombre
+        """)
+        productos = cursor.fetchall()
+
+        precios_productos = {
+            prod[0]: {
+                "precio_dia": float(prod[2]),
+                "precio_14_dias": float(prod[3]),
+                "precio_29_dias": float(prod[4]),
+                "precio_30_dias": float(prod[5]),
+                "precio_unico": int(prod[6])
+            } for prod in productos
+        }
+
+        def calcular_estado_entrega(renta):
+            if not renta[3]: return None
+            if renta[15]: return None
+            if renta[4] is None or renta[4].lower() not in ['activo', 'activa renovacion']: return None
+        
+            fecha_entrada = renta[3]  
+            fecha_limite = renta[16]  
+            ahora_naive = get_local_now_naive()
+        
+            if fecha_limite:
+                fecha_limite_con_hora = datetime.combine(fecha_limite, time(10,0))
+                if ahora_naive > fecha_limite_con_hora:
+                    return {'estado': 'vencida', 'clase': 'badge-vencida', 'texto': 'Vencida'}
+                elif ahora_naive.date() >= fecha_entrada:
+                    return {'estado': 'por_regresar', 'clase': 'badge-por-regresar', 'texto': 'Por regresar'}
+            return None
+
+        def calcular_puede_editar(renta):
+            # Misma regla que RentasService._puede_editar_renta: una renta original
+            # sigue siendo editable aunque ya esté pagada/con abono, mientras el
+            # equipo no haya salido todavía; solo las renovaciones siguen exigiendo
+            # pago pendiente (editar_renta() ya restringe qué se puede cambiar
+            # según el estado de pago real).
+            es_renovacion = renta[23] is not None
+            estado_renta_lower = (renta[4] or '').lower().strip()
+            estado_pago_lower = (renta[5] or '').lower().strip()
+            if es_renovacion:
+                return estado_renta_lower == 'activa renovacion' and estado_pago_lower == 'pago pendiente'
+            if estado_renta_lower in ('en curso', 'programada'):
+                return True
+            return estado_renta_lower == 'activo' and estado_pago_lower == 'pago pendiente'
+
+        def calcular_puede_cancelar(renta):
+            estado_renta_lower = (renta[4] or '').lower().strip()
+            estado_pago_lower = (renta[5] or '').lower().strip()
+            return (
+                estado_renta_lower in ('en curso', 'activo', 'activa renovacion', 'programada')
+                and estado_pago_lower in ('pago pendiente', 'pago realizado')
+            )
+
+        # Aplicar la función a todas las rentas
+        rentas_con_estado = []
+        for renta in rentas:
+            estado_entrega = calcular_estado_entrega(renta)
+            puede_editar = calcular_puede_editar(renta)
+            puede_cancelar = calcular_puede_cancelar(renta)
+            rentas_con_estado.append(list(renta) + [estado_entrega, puede_editar, puede_cancelar])
+
+    finally:
         cursor.close()
         conn.close()
-        return redirect(url_for('rentas.modulo_rentas', sucursal_id=sucursal_id_usuario))
-
-    # ---- OBTENER RENTAS A TRAVÉS DEL SERVICE ----
-    sucursal_para_servicio = sucursal_actual['id'] if sucursal_actual['id'] != 'todas' else 'todas'
-    es_admin = (sucursal_id_usuario is None)
-    rentas_crudas = RentasService.obtener_rentas_por_sucursal_y_estado(sucursal_para_servicio, es_admin, 'activas')
-    rentas_pagadas_crudas = RentasService.obtener_rentas_por_sucursal_y_estado(sucursal_para_servicio, es_admin, 'pagadas')
-
-    rentas = rentas_crudas
-    rentas_pagadas = rentas_pagadas_crudas
-
-    detalles = []
-    productos_por_renta = {}
-    rentas_con_productos = rentas + rentas_pagadas
-    
-    if rentas_con_productos:
-        renta_ids = [str(renta[0]) for renta in rentas_con_productos]
-        if renta_ids:
-            format_strings = ','.join(['%s'] * len(renta_ids))
-            cursor.execute(f"""
-                SELECT d.renta_id, p.nombre, d.cantidad, d.id_producto, p.tipo
-                FROM renta_detalle d
-                JOIN productos p ON d.id_producto = p.id_producto
-                WHERE d.renta_id IN ({format_strings})
-            """, tuple(renta_ids))
-            detalles = cursor.fetchall()
-            for renta_id, nombre, cantidad, id_producto, tipo in detalles:
-                productos_por_renta.setdefault(renta_id, []).append(f"{nombre} x{cantidad}")
-
-    # Clientes a los que se les puede rentar (activos y no betados)
-    clientes = ClienteService.obtener_clientes_para_renta()
-
-    # Productos y precios
-    cursor.execute("""
-        SELECT p.id_producto, p.nombre, 
-               pp.precio_dia, pp.precio_14_dias, pp.precio_29_dias, pp.precio_30_dias, p.precio_unico
-        FROM productos p
-        JOIN producto_precios pp ON p.id_producto = pp.id_producto
-        WHERE p.estatus = 'activo'
-        ORDER BY p.nombre
-    """)
-    productos = cursor.fetchall()
-
-    precios_productos = {
-        prod[0]: {
-            "precio_dia": float(prod[2]),
-            "precio_14_dias": float(prod[3]),
-            "precio_29_dias": float(prod[4]),
-            "precio_30_dias": float(prod[5]),
-            "precio_unico": int(prod[6])
-        } for prod in productos
-    }
-
-    def calcular_estado_entrega(renta):
-        if not renta[3]: return None
-        if renta[15]: return None
-        if renta[4] is None or renta[4].lower() not in ['activo', 'activa renovacion']: return None
-        
-        fecha_entrada = renta[3]  
-        fecha_limite = renta[16]  
-        ahora_naive = get_local_now_naive()
-        
-        if fecha_limite:
-            fecha_limite_con_hora = datetime.combine(fecha_limite, time(10,0))
-            if ahora_naive > fecha_limite_con_hora:
-                return {'estado': 'vencida', 'clase': 'badge-vencida', 'texto': 'Vencida'}
-            elif ahora_naive.date() >= fecha_entrada:
-                return {'estado': 'por_regresar', 'clase': 'badge-por-regresar', 'texto': 'Por regresar'}
-        return None
-
-    def calcular_puede_editar(renta):
-        # Misma regla que RentasService._puede_editar_renta: una renta original
-        # sigue siendo editable aunque ya esté pagada/con abono, mientras el
-        # equipo no haya salido todavía; solo las renovaciones siguen exigiendo
-        # pago pendiente (editar_renta() ya restringe qué se puede cambiar
-        # según el estado de pago real).
-        es_renovacion = renta[23] is not None
-        estado_renta_lower = (renta[4] or '').lower().strip()
-        estado_pago_lower = (renta[5] or '').lower().strip()
-        if es_renovacion:
-            return estado_renta_lower == 'activa renovacion' and estado_pago_lower == 'pago pendiente'
-        if estado_renta_lower in ('en curso', 'programada'):
-            return True
-        return estado_renta_lower == 'activo' and estado_pago_lower == 'pago pendiente'
-
-    def calcular_puede_cancelar(renta):
-        estado_renta_lower = (renta[4] or '').lower().strip()
-        estado_pago_lower = (renta[5] or '').lower().strip()
-        return (
-            estado_renta_lower in ('en curso', 'activo', 'activa renovacion', 'programada')
-            and estado_pago_lower in ('pago pendiente', 'pago realizado')
-        )
-
-    # Aplicar la función a todas las rentas
-    rentas_con_estado = []
-    for renta in rentas:
-        estado_entrega = calcular_estado_entrega(renta)
-        puede_editar = calcular_puede_editar(renta)
-        puede_cancelar = calcular_puede_cancelar(renta)
-        rentas_con_estado.append(list(renta) + [estado_entrega, puede_editar, puede_cancelar])
-
-    cursor.close()
-    conn.close()
 
     # Verificar si el usuario tiene permiso para ajustar precios
     puede_ajustar_precios = 'ajustar_precios_renta' in session.get('permisos', [])

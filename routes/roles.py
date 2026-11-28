@@ -10,30 +10,30 @@ roles_bp = Blueprint('roles', __name__, url_prefix='/roles')
 def index():
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    
-    # Obtener todos los roles
-    cursor.execute("SELECT * FROM roles ORDER BY id")
-    roles = cursor.fetchall()
-    
-    # Obtener todos los permisos
-    cursor.execute("SELECT * FROM permisos ORDER BY nombre")
-    permisos = cursor.fetchall()
-    
-    # Obtener la asignación actual de permisos a roles
-    cursor.execute("SELECT rol_id, permiso_id FROM roles_permisos WHERE permitido = 1")
-    relaciones = cursor.fetchall()
-    
-    # Agrupar en un diccionario para poder checar rápido en la vista HTML
-    # Formato: roles_permisos[rol_id] = [lista de permiso_id]
-    roles_permisos = {r['id']: [] for r in roles}
-    
-    for rel in relaciones:
-        if rel['rol_id'] in roles_permisos:
-            roles_permisos[rel['rol_id']].append(rel['permiso_id'])
-            
-    cursor.close()
-    conn.close()
-    
+    try:
+        # Obtener todos los roles
+        cursor.execute("SELECT * FROM roles ORDER BY id")
+        roles = cursor.fetchall()
+
+        # Obtener todos los permisos
+        cursor.execute("SELECT * FROM permisos ORDER BY nombre")
+        permisos = cursor.fetchall()
+
+        # Obtener la asignación actual de permisos a roles
+        cursor.execute("SELECT rol_id, permiso_id FROM roles_permisos WHERE permitido = 1")
+        relaciones = cursor.fetchall()
+
+        # Agrupar en un diccionario para poder checar rápido en la vista HTML
+        # Formato: roles_permisos[rol_id] = [lista de permiso_id]
+        roles_permisos = {r['id']: [] for r in roles}
+
+        for rel in relaciones:
+            if rel['rol_id'] in roles_permisos:
+                roles_permisos[rel['rol_id']].append(rel['permiso_id'])
+    finally:
+        cursor.close()
+        conn.close()
+
     return render_template('roles/index.html', roles=roles, permisos=permisos, roles_permisos=roles_permisos)
 
 @roles_bp.route('/guardar', methods=['POST'])

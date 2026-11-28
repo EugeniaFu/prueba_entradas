@@ -52,40 +52,39 @@ def _obtener_sucursal_matriz_id(cursor):
 def dashboard():
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
+    try:
+        # Obtener sucursal del usuario
+        sucursal_id_usuario = session.get('sucursal_id')
+        es_admin = (sucursal_id_usuario is None)
 
-    # Obtener sucursal del usuario
-    sucursal_id_usuario = session.get('sucursal_id')
-    es_admin = (sucursal_id_usuario is None)
+        sucursales_selector = []
+        sucursal_id = None  # None = "todas" (solo posible para admin)
 
-    sucursales_selector = []
-    sucursal_id = None  # None = "todas" (solo posible para admin)
+        if es_admin:
+            cursor.execute("SELECT id, nombre FROM sucursales WHERE activo = 1 ORDER BY nombre")
+            sucursales_selector = cursor.fetchall()
 
-    if es_admin:
-        cursor.execute("SELECT id, nombre FROM sucursales WHERE activo = 1 ORDER BY nombre")
-        sucursales_selector = cursor.fetchall()
-
-        param = request.args.get('sucursal_id', '').strip()
-        if param == 'todas':
-            sucursal_id = None
-        elif param:
-            try:
-                sucursal_id = int(param)
-            except ValueError:
+            param = request.args.get('sucursal_id', '').strip()
+            if param == 'todas':
+                sucursal_id = None
+            elif param:
+                try:
+                    sucursal_id = int(param)
+                except ValueError:
+                    sucursal_id = _obtener_sucursal_matriz_id(cursor)
+            else:
+                # Sin selección explícita: default a Matriz Colosio
                 sucursal_id = _obtener_sucursal_matriz_id(cursor)
         else:
-            # Sin selección explícita: default a Matriz Colosio
-            sucursal_id = _obtener_sucursal_matriz_id(cursor)
-    else:
-        sucursal_id = sucursal_id_usuario
+            sucursal_id = sucursal_id_usuario
 
-    # Determinar filtro de sucursal
-    where_sucursal = ""
-    params = []
-    if sucursal_id:
-        where_sucursal = "WHERE r.id_sucursal = %s"
-        params = [sucursal_id]
+        # Determinar filtro de sucursal
+        where_sucursal = ""
+        params = []
+        if sucursal_id:
+            where_sucursal = "WHERE r.id_sucursal = %s"
+            params = [sucursal_id]
 
-    try:
         # 1. RENTAS A VENCER (el equipo debe regresar HOY)
         # Incluye: rentas originales sin renovaciones activas + renovaciones activas que vencen hoy
         cursor.execute(f"""
@@ -259,23 +258,24 @@ def dashboard():
             # "Todas las sucursales" seleccionado: una nota es de UNA sucursal
             # específica, así que aquí no se muestra ni se puede crear ninguna.
             notas_bloc = []
-
-        cursor.close()
-        conn.close()
-
-        return render_template('dashboard/dashboard.html',
-                             rentas_a_vencer=rentas_a_vencer,
-                             rentas_vencidas=rentas_vencidas,
-                             rentas_programadas=rentas_programadas,
-                             pagos_pendientes=pagos_pendientes,
-                             notas_bloc=notas_bloc,
-                             es_admin=es_admin,
-                             sucursales_selector=sucursales_selector,
-                             sucursal_seleccionada=sucursal_id)
     except Exception as e:
+        conn.rollback()
         cursor.close()
         conn.close()
         return render_template('dashboard/dashboard.html', error=str(e))
+    else:
+        cursor.close()
+        conn.close()
+
+    return render_template('dashboard/dashboard.html',
+                         rentas_a_vencer=rentas_a_vencer,
+                         rentas_vencidas=rentas_vencidas,
+                         rentas_programadas=rentas_programadas,
+                         pagos_pendientes=pagos_pendientes,
+                         notas_bloc=notas_bloc,
+                         es_admin=es_admin,
+                         sucursales_selector=sucursales_selector,
+                         sucursal_seleccionada=sucursal_id)
 
 # APIs para el bloc de notas
 @dashboard_bp.route('/notas', methods=['POST'])

@@ -341,12 +341,14 @@ def nuevo_cliente():
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
         try:
-            cursor.execute("SELECT * FROM sucursales WHERE activo = 1")
-        except Exception:
-            cursor.execute("SELECT * FROM sucursales")
-        sucursales = cursor.fetchall()
-        cursor.close()
-        conn.close()
+            try:
+                cursor.execute("SELECT * FROM sucursales WHERE activo = 1")
+            except Exception:
+                cursor.execute("SELECT * FROM sucursales")
+            sucursales = cursor.fetchall()
+        finally:
+            cursor.close()
+            conn.close()
 
         if errores:
             for error in errores:
@@ -393,10 +395,12 @@ def nuevo_cliente():
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
     try:
-        cursor.execute("SELECT * FROM sucursales WHERE activo = 1")
-    except Exception:
-        cursor.execute("SELECT * FROM sucursales")
-    sucursales = cursor.fetchall()
-    cursor.close()
-    conn.close()
+        try:
+            cursor.execute("SELECT * FROM sucursales WHERE activo = 1")
+        except Exception:
+            cursor.execute("SELECT * FROM sucursales")
+        sucursales = cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
     return render_template('clientes/nuevo_cliente.html', sucursales=sucursales)

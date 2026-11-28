@@ -31,17 +31,19 @@ notas_entrada_bp = Blueprint('notas_entrada', __name__, url_prefix='/notas_entra
 def listar_cargadores():
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    cursor.execute("""
-        SELECT ch.id, ch.nombre_completo,
-               s.nombre AS sucursal_nombre
-        FROM choferes ch
-        LEFT JOIN sucursales s ON ch.id_sucursal = s.id
-        WHERE ch.activo = 1
-        ORDER BY ch.nombre_completo
-    """)
-    cargadores = cursor.fetchall()
-    cursor.close()
-    conn.close()
+    try:
+        cursor.execute("""
+            SELECT ch.id, ch.nombre_completo,
+                   s.nombre AS sucursal_nombre
+            FROM choferes ch
+            LEFT JOIN sucursales s ON ch.id_sucursal = s.id
+            WHERE ch.activo = 1
+            ORDER BY ch.nombre_completo
+        """)
+        cargadores = cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
     return jsonify(cargadores)
 
 
@@ -51,201 +53,195 @@ def listar_cargadores():
 def preview_nota_entrada(renta_id):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
+    try:
 
-    # Verificar si es una renta asociada (renovación parcial)
-    cursor.execute("SELECT id_sucursal, renta_asociada_id, estado_renta FROM rentas WHERE id = %s", (renta_id,))
-    sucursal_row = cursor.fetchone()
-    if not sucursal_row:
-        cursor.close()
-        conn.close()
-        return jsonify({'error': 'Renta no encontrada'}), 404
+        # Verificar si es una renta asociada (renovación parcial)
+        cursor.execute("SELECT id_sucursal, renta_asociada_id, estado_renta FROM rentas WHERE id = %s", (renta_id,))
+        sucursal_row = cursor.fetchone()
+        if not sucursal_row:
+            return jsonify({'error': 'Renta no encontrada'}), 404
     
-    # Bloquear nota de entrada para rentas finalizadas
-    if sucursal_row['estado_renta'] in ['finalizada', 'renovación finalizada', 'cancelada']:
-        cursor.close()
-        conn.close()
-        return jsonify({
-            'error': 'Renta Finalizada',
-            'message': 'No se puede crear nota de entrada porque esta renta ya fue finalizada, renovada o cancelada.'
-        }), 403
+        # Bloquear nota de entrada para rentas finalizadas
+        if sucursal_row['estado_renta'] in ['finalizada', 'renovación finalizada', 'cancelada']:
+            return jsonify({
+                'error': 'Renta Finalizada',
+                'message': 'No se puede crear nota de entrada porque esta renta ya fue finalizada, renovada o cancelada.'
+            }), 403
 
-    sucursal_id = sucursal_row['id_sucursal']
+        sucursal_id = sucursal_row['id_sucursal']
 
-    # Folio consecutivo por sucursal (en lugar del global)
-    folio_siguiente = obtener_siguiente_folio_nota_sucursal(cursor, sucursal_id)
-    folio_entrada = str(folio_siguiente).zfill(5)
+        # Folio consecutivo por sucursal (en lugar del global)
+        folio_siguiente = obtener_siguiente_folio_nota_sucursal(cursor, sucursal_id)
+        folio_entrada = str(folio_siguiente).zfill(5)
 
-    # Datos de la renta y cliente
-    cursor.execute("""
-        SELECT r.id, r.fecha_entrada, r.direccion_obra, r.traslado, r.costo_traslado,
-            c.nombre, c.apellido1, c.apellido2, c.telefono
-        FROM rentas r
-        JOIN clientes c ON r.cliente_id = c.id
-        WHERE r.id = %s
-    """, (renta_id,))
-    renta = cursor.fetchone()
-    if not renta:
-        cursor.close()
-        conn.close()
-        return jsonify({'error': 'Renta no encontrada'}), 404
-
-    padre_real_id = sucursal_row['renta_asociada_id'] if sucursal_row['renta_asociada_id'] else renta_id
-
-    # El traslado "real" siempre se evalúa desde la renta RAÍZ, nunca desde la
-    # renovación actual: las renovaciones siempre se crean con traslado
-    # 'ninguno' (no vuelven a pagar/registrar traslado), pero si la renta
-    # original salió con redondo/medio_regreso, la obligación de que el
-    # chofer recolecte el equipo sigue pendiente hasta que efectivamente
-    # regrese, sin importar cuántas veces se haya renovado en el camino.
-    if padre_real_id == renta_id:
-        traslado_raiz = renta['traslado']
-    else:
-        cursor.execute("SELECT traslado FROM rentas WHERE id = %s", (padre_real_id,))
-        raiz_row = cursor.fetchone()
-        traslado_raiz = raiz_row['traslado'] if raiz_row else renta['traslado']
-
-    # Obtener folio de salida y nota_salida_id del padre real
-    cursor.execute("""
-        SELECT folio, id AS nota_salida_id
-        FROM notas_salida
-        WHERE renta_id = %s
-        ORDER BY id DESC LIMIT 1
-    """, (padre_real_id,))
-    ns_row = cursor.fetchone()
-    folio_salida = str(ns_row['folio']).zfill(5) if ns_row and ns_row['folio'] is not None else '-----'
-    nota_salida_id = ns_row['nota_salida_id'] if ns_row else None
-
-    # Si no hay nota de salida, puede ser porque es una renta con renovaciones
-    if not nota_salida_id:
-        cursor.close()
-        conn.close()
-        return jsonify({
-            'error': 'No se encontró nota de salida para esta renta',
-            'message': 'Esta renta no tiene nota de salida asociada. Verifica que se haya generado correctamente.'
-        }), 404
-
-    # Fecha y hora actual
-    fecha_hora = format_datetime_local(get_local_now(), '%d/%m/%Y %H:%M')
-
-    # Buscar si existe una renovación activa (total o parcial) para esta renta
-    cursor.execute("""
-        SELECT r.id, r.fecha_entrada
-        FROM rentas r
-        WHERE r.renta_asociada_id = %s AND r.estado_renta IN ('activa renovacion', 'activo')
-        ORDER BY r.fecha_entrada DESC LIMIT 1
-    """, (renta_id,))
-    renovacion = cursor.fetchone()
-
-    fecha_limite = '--/--/---- --:--'
-    estado = '---'
-    dias_retraso = 0
-    fecha_base = None
-    if renovacion and renovacion['fecha_entrada']:
-        fecha_base = renovacion['fecha_entrada']
-    elif renta['fecha_entrada']:
-        fecha_base = renta['fecha_entrada']
-
-    if fecha_base:
-        if isinstance(fecha_base, datetime):
-            fecha_base = fecha_base.date()
-        fecha_limite_dt = datetime.combine(fecha_base + timedelta(days=1), datetime.strptime('10:00', '%H:%M').time())
-        fecha_limite = f"{fecha_limite_dt.strftime('%d/%m/%Y')} hasta las 10:00 a.m."
-        
-        # Convertir ambos datetime a naive para comparación
-        ahora = get_local_now()
-        if hasattr(ahora, 'replace'):
-            ahora_naive = ahora.replace(tzinfo=None)
-        else:
-            ahora_naive = ahora
-            
-        if ahora_naive <= fecha_limite_dt:
-            estado = 'A tiempo'
-        else:
-            estado = 'Retrasada'
-            delta = ahora_naive - fecha_limite_dt
-            dias_retraso = delta.days + (1 if delta.seconds > 0 else 0)
-
-    # Piezas que salieron (suma de TODAS las notas de salida de la renta)
-    piezas_salida = []
-    if nota_salida_id:
+        # Datos de la renta y cliente
         cursor.execute("""
-            SELECT nsd.id_pieza, p.nombre_pieza, SUM(nsd.cantidad) AS cantidad_esperada
-            FROM notas_salida ns
-            JOIN notas_salida_detalle nsd ON ns.id = nsd.nota_salida_id
-            JOIN piezas p ON nsd.id_pieza = p.id_pieza
-            WHERE ns.renta_id = %s
-            GROUP BY nsd.id_pieza, p.nombre_pieza
+            SELECT r.id, r.fecha_entrada, r.direccion_obra, r.traslado, r.costo_traslado,
+                c.nombre, c.apellido1, c.apellido2, c.telefono
+            FROM rentas r
+            JOIN clientes c ON r.cliente_id = c.id
+            WHERE r.id = %s
+        """, (renta_id,))
+        renta = cursor.fetchone()
+        if not renta:
+            return jsonify({'error': 'Renta no encontrada'}), 404
+
+        padre_real_id = sucursal_row['renta_asociada_id'] if sucursal_row['renta_asociada_id'] else renta_id
+
+        # El traslado "real" siempre se evalúa desde la renta RAÍZ, nunca desde la
+        # renovación actual: las renovaciones siempre se crean con traslado
+        # 'ninguno' (no vuelven a pagar/registrar traslado), pero si la renta
+        # original salió con redondo/medio_regreso, la obligación de que el
+        # chofer recolecte el equipo sigue pendiente hasta que efectivamente
+        # regrese, sin importar cuántas veces se haya renovado en el camino.
+        if padre_real_id == renta_id:
+            traslado_raiz = renta['traslado']
+        else:
+            cursor.execute("SELECT traslado FROM rentas WHERE id = %s", (padre_real_id,))
+            raiz_row = cursor.fetchone()
+            traslado_raiz = raiz_row['traslado'] if raiz_row else renta['traslado']
+
+        # Obtener folio de salida y nota_salida_id del padre real
+        cursor.execute("""
+            SELECT folio, id AS nota_salida_id
+            FROM notas_salida
+            WHERE renta_id = %s
+            ORDER BY id DESC LIMIT 1
         """, (padre_real_id,))
-        piezas_salida = cursor.fetchall()
+        ns_row = cursor.fetchone()
+        folio_salida = str(ns_row['folio']).zfill(5) if ns_row and ns_row['folio'] is not None else '-----'
+        nota_salida_id = ns_row['nota_salida_id'] if ns_row else None
 
-    # Verifica si ya existe alguna nota de entrada
-    cursor.execute("SELECT COUNT(*) AS total FROM notas_entrada WHERE renta_id = %s", (renta_id,))
-    existe_entrada = cursor.fetchone()['total'] > 0
+        # Si no hay nota de salida, puede ser porque es una renta con renovaciones
+        if not nota_salida_id:
+            return jsonify({
+                'error': 'No se encontró nota de salida para esta renta',
+                'message': 'Esta renta no tiene nota de salida asociada. Verifica que se haya generado correctamente.'
+            }), 404
 
-    # ¿Esta renta requiere que el chofer recolecte el equipo (traslado redondo o medio_regreso)?
-    # Se evalúa contra la renta raíz, no la renovación actual (ver comentario arriba).
-    requiere_recoleccion = (traslado_raiz or '').lower() in ('redondo', 'medio_regreso')
+        # Fecha y hora actual
+        fecha_hora = format_datetime_local(get_local_now(), '%d/%m/%Y %H:%M')
 
-    # ¿Ya se hizo la recolección (existe una nota de entrada con todas las piezas en 0,
-    # esperando que la secretaria capture lo que el chofer reportó manualmente)?
-    cursor.execute("""
-        SELECT ne.id FROM notas_entrada ne
-        WHERE ne.renta_id = %s
-        AND (
-            SELECT COUNT(*) FROM notas_entrada_detalle ned
-            WHERE ned.nota_entrada_id = ne.id
-            AND (ned.cantidad_recibida IS NULL OR ned.cantidad_recibida = 0)
-        ) = (SELECT COUNT(*) FROM notas_entrada_detalle WHERE nota_entrada_id = ne.id)
-        LIMIT 1
-    """, (renta_id,))
-    ya_paso_recoleccion = cursor.fetchone() is not None
+        # Buscar si existe una renovación activa (total o parcial) para esta renta
+        cursor.execute("""
+            SELECT r.id, r.fecha_entrada
+            FROM rentas r
+            WHERE r.renta_asociada_id = %s AND r.estado_renta IN ('activa renovacion', 'activo')
+            ORDER BY r.fecha_entrada DESC LIMIT 1
+        """, (renta_id,))
+        renovacion = cursor.fetchone()
 
-    # Piezas pendientes: compara total entregado vs total recibido a través de todas las notas
-    cursor.execute("""
-        SELECT
-            entregado.id_pieza,
-            entregado.nombre_pieza,
-            entregado.cantidad_salida,
-            IFNULL(recibido.cantidad_recibida_total, 0) AS cantidad_recibida_total,
-            (entregado.cantidad_salida - IFNULL(recibido.cantidad_recibida_total, 0)) AS cantidad_pendiente
-        FROM (
-            SELECT nsd.id_pieza, p.nombre_pieza, SUM(nsd.cantidad) AS cantidad_salida
-            FROM notas_salida ns
-            JOIN notas_salida_detalle nsd ON ns.id = nsd.nota_salida_id
-            JOIN piezas p ON nsd.id_pieza = p.id_pieza
-            WHERE ns.renta_id = %s
-            GROUP BY nsd.id_pieza, p.nombre_pieza
-        ) entregado
-        LEFT JOIN (
-            SELECT ned.id_pieza, SUM(ned.cantidad_recibida) AS cantidad_recibida_total
-            FROM notas_entrada ne
-            JOIN notas_entrada_detalle ned ON ne.id = ned.nota_entrada_id
-            WHERE ne.renta_id = %s OR ne.renta_id = %s
-                OR ne.renta_id IN (SELECT id FROM rentas WHERE renta_asociada_id = %s)
-            GROUP BY ned.id_pieza
-        ) recibido ON entregado.id_pieza = recibido.id_pieza
-        HAVING cantidad_pendiente > 0
-        ORDER BY entregado.nombre_pieza
-    """, (padre_real_id, renta_id, padre_real_id, padre_real_id))
-    piezas_pendientes = cursor.fetchall()
+        fecha_limite = '--/--/---- --:--'
+        estado = '---'
+        dias_retraso = 0
+        fecha_base = None
+        if renovacion and renovacion['fecha_entrada']:
+            fecha_base = renovacion['fecha_entrada']
+        elif renta['fecha_entrada']:
+            fecha_base = renta['fecha_entrada']
 
-    # Si hay piezas pendientes, muestra solo esas
-    if piezas_pendientes:
-        piezas = [
-            {
-                'id_pieza': p['id_pieza'],
-                'nombre_pieza': p['nombre_pieza'],
-                'cantidad_esperada': p['cantidad_pendiente']
-            }
-            for p in piezas_pendientes
-        ]
-    elif not existe_entrada:
-        piezas = piezas_salida
-    else:
-        piezas = []
+        if fecha_base:
+            if isinstance(fecha_base, datetime):
+                fecha_base = fecha_base.date()
+            fecha_limite_dt = datetime.combine(fecha_base + timedelta(days=1), datetime.strptime('10:00', '%H:%M').time())
+            fecha_limite = f"{fecha_limite_dt.strftime('%d/%m/%Y')} hasta las 10:00 a.m."
+        
+            # Convertir ambos datetime a naive para comparación
+            ahora = get_local_now()
+            if hasattr(ahora, 'replace'):
+                ahora_naive = ahora.replace(tzinfo=None)
+            else:
+                ahora_naive = ahora
+            
+            if ahora_naive <= fecha_limite_dt:
+                estado = 'A tiempo'
+            else:
+                estado = 'Retrasada'
+                delta = ahora_naive - fecha_limite_dt
+                dias_retraso = delta.days + (1 if delta.seconds > 0 else 0)
 
-    cursor.close()
-    conn.close()
+        # Piezas que salieron (suma de TODAS las notas de salida de la renta)
+        piezas_salida = []
+        if nota_salida_id:
+            cursor.execute("""
+                SELECT nsd.id_pieza, p.nombre_pieza, SUM(nsd.cantidad) AS cantidad_esperada
+                FROM notas_salida ns
+                JOIN notas_salida_detalle nsd ON ns.id = nsd.nota_salida_id
+                JOIN piezas p ON nsd.id_pieza = p.id_pieza
+                WHERE ns.renta_id = %s
+                GROUP BY nsd.id_pieza, p.nombre_pieza
+            """, (padre_real_id,))
+            piezas_salida = cursor.fetchall()
+
+        # Verifica si ya existe alguna nota de entrada
+        cursor.execute("SELECT COUNT(*) AS total FROM notas_entrada WHERE renta_id = %s", (renta_id,))
+        existe_entrada = cursor.fetchone()['total'] > 0
+
+        # ¿Esta renta requiere que el chofer recolecte el equipo (traslado redondo o medio_regreso)?
+        # Se evalúa contra la renta raíz, no la renovación actual (ver comentario arriba).
+        requiere_recoleccion = (traslado_raiz or '').lower() in ('redondo', 'medio_regreso')
+
+        # ¿Ya se hizo la recolección (existe una nota de entrada con todas las piezas en 0,
+        # esperando que la secretaria capture lo que el chofer reportó manualmente)?
+        cursor.execute("""
+            SELECT ne.id FROM notas_entrada ne
+            WHERE ne.renta_id = %s
+            AND (
+                SELECT COUNT(*) FROM notas_entrada_detalle ned
+                WHERE ned.nota_entrada_id = ne.id
+                AND (ned.cantidad_recibida IS NULL OR ned.cantidad_recibida = 0)
+            ) = (SELECT COUNT(*) FROM notas_entrada_detalle WHERE nota_entrada_id = ne.id)
+            LIMIT 1
+        """, (renta_id,))
+        ya_paso_recoleccion = cursor.fetchone() is not None
+
+        # Piezas pendientes: compara total entregado vs total recibido a través de todas las notas
+        cursor.execute("""
+            SELECT
+                entregado.id_pieza,
+                entregado.nombre_pieza,
+                entregado.cantidad_salida,
+                IFNULL(recibido.cantidad_recibida_total, 0) AS cantidad_recibida_total,
+                (entregado.cantidad_salida - IFNULL(recibido.cantidad_recibida_total, 0)) AS cantidad_pendiente
+            FROM (
+                SELECT nsd.id_pieza, p.nombre_pieza, SUM(nsd.cantidad) AS cantidad_salida
+                FROM notas_salida ns
+                JOIN notas_salida_detalle nsd ON ns.id = nsd.nota_salida_id
+                JOIN piezas p ON nsd.id_pieza = p.id_pieza
+                WHERE ns.renta_id = %s
+                GROUP BY nsd.id_pieza, p.nombre_pieza
+            ) entregado
+            LEFT JOIN (
+                SELECT ned.id_pieza, SUM(ned.cantidad_recibida) AS cantidad_recibida_total
+                FROM notas_entrada ne
+                JOIN notas_entrada_detalle ned ON ne.id = ned.nota_entrada_id
+                WHERE ne.renta_id = %s OR ne.renta_id = %s
+                    OR ne.renta_id IN (SELECT id FROM rentas WHERE renta_asociada_id = %s)
+                GROUP BY ned.id_pieza
+            ) recibido ON entregado.id_pieza = recibido.id_pieza
+            HAVING cantidad_pendiente > 0
+            ORDER BY entregado.nombre_pieza
+        """, (padre_real_id, renta_id, padre_real_id, padre_real_id))
+        piezas_pendientes = cursor.fetchall()
+
+        # Si hay piezas pendientes, muestra solo esas
+        if piezas_pendientes:
+            piezas = [
+                {
+                    'id_pieza': p['id_pieza'],
+                    'nombre_pieza': p['nombre_pieza'],
+                    'cantidad_esperada': p['cantidad_pendiente']
+                }
+                for p in piezas_pendientes
+            ]
+        elif not existe_entrada:
+            piezas = piezas_salida
+        else:
+            piezas = []
+
+    finally:
+        cursor.close()
+        conn.close()
 
     return jsonify({
         'folio_entrada': folio_entrada,
@@ -703,13 +699,15 @@ def pendientes_cliente(cliente_id):
 
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    cursor.execute("""
-        SELECT id, CONCAT(nombre, ' ', apellido1, ' ', apellido2) AS nombre_completo, telefono
-        FROM clientes WHERE id = %s
-    """, (cliente_id,))
-    cliente = cursor.fetchone()
-    cursor.close()
-    conn.close()
+    try:
+        cursor.execute("""
+            SELECT id, CONCAT(nombre, ' ', apellido1, ' ', apellido2) AS nombre_completo, telefono
+            FROM clientes WHERE id = %s
+        """, (cliente_id,))
+        cliente = cursor.fetchone()
+    finally:
+        cursor.close()
+        conn.close()
 
     if not cliente:
         return jsonify({'error': 'Cliente no encontrado.'}), 404
@@ -801,15 +799,17 @@ def crear_recoleccion_multiple():
 def historial_notas_entrada(renta_id):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    cursor.execute("""
-        SELECT id, folio, fecha_entrada_real
-        FROM notas_entrada
-        WHERE renta_id = %s
-        ORDER BY fecha_entrada_real DESC
-    """, (renta_id,))
-    notas = cursor.fetchall()
-    cursor.close()
-    conn.close()
+    try:
+        cursor.execute("""
+            SELECT id, folio, fecha_entrada_real
+            FROM notas_entrada
+            WHERE renta_id = %s
+            ORDER BY fecha_entrada_real DESC
+        """, (renta_id,))
+        notas = cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
     # Convert datetime to string for JSON
     for nota in notas:
         if isinstance(nota['fecha_entrada_real'], datetime):
@@ -841,100 +841,97 @@ def historial_notas_entrada(renta_id):
 def generar_pdf_nota_entrada(nota_entrada_id):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
+    try:
+        cursor.execute("""
+            SELECT ne.folio, r.id_sucursal
+            FROM notas_entrada ne
+            JOIN rentas r ON ne.renta_id = r.id
+            WHERE ne.id = %s
+        """, (nota_entrada_id,))
+        base = cursor.fetchone()
+        if not base:
+            return "Nota de entrada no encontrada", 404
 
-    cursor.execute("""
-        SELECT ne.folio, r.id_sucursal
-        FROM notas_entrada ne
-        JOIN rentas r ON ne.renta_id = r.id
-        WHERE ne.id = %s
-    """, (nota_entrada_id,))
-    base = cursor.fetchone()
-    if not base:
+        cursor.execute("""
+            SELECT ne.id AS nota_entrada_id, ne.renta_id
+            FROM notas_entrada ne
+            JOIN rentas r ON ne.renta_id = r.id
+            WHERE ne.folio = %s AND r.id_sucursal = %s
+            ORDER BY ne.id ASC
+        """, (base['folio'], base['id_sucursal']))
+        rentas_consolidadas = cursor.fetchall()
+    finally:
         cursor.close()
         conn.close()
-        return "Nota de entrada no encontrada", 404
-
-    cursor.execute("""
-        SELECT ne.id AS nota_entrada_id, ne.renta_id
-        FROM notas_entrada ne
-        JOIN rentas r ON ne.renta_id = r.id
-        WHERE ne.folio = %s AND r.id_sucursal = %s
-        ORDER BY ne.id ASC
-    """, (base['folio'], base['id_sucursal']))
-    rentas_consolidadas = cursor.fetchall()
-    cursor.close()
-    conn.close()
 
     if len(rentas_consolidadas) > 1:
         return _generar_pdf_nota_entrada_multiple(rentas_consolidadas)
 
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
+    try:
+        # Obtener datos completos de la nota de entrada, incluyendo la plantilla de la sucursal
+        cursor.execute("""
+             SELECT ne.folio, ne.fecha_entrada_real, ne.requiere_traslado_extra, ne.costo_traslado_extra, ne.observaciones,
+                 r.fecha_salida, r.fecha_entrada, r.direccion_obra, r.estado_renta, r.id_sucursal,
+                   CONCAT(c.nombre, ' ', c.apellido1, ' ', c.apellido2) AS cliente_nombre,
+                   c.codigo_cliente, c.telefono, c.calle, c.numero_exterior,
+                   c.numero_interior, c.entre_calles, c.colonia, c.codigo_postal,
+                   s.plantilla_renta,
+                   uc.nombre_completo AS chofer_nombre,
+                   ne.usuario_id AS creador_id,
+                   CONCAT(uo.nombre, ' ', uo.apellido1, ' ', uo.apellido2) AS creador_nombre
+            FROM notas_entrada ne
+            JOIN rentas r ON ne.renta_id = r.id
+            JOIN clientes c ON r.cliente_id = c.id
+            JOIN sucursales s ON r.id_sucursal = s.id
+            LEFT JOIN choferes uc ON ne.chofer_recoleccion_id = uc.id
+            LEFT JOIN usuarios uo ON ne.usuario_id = uo.id
+            WHERE ne.id = %s
+        """, (nota_entrada_id,))
+        nota = cursor.fetchone()
 
-    # Obtener datos completos de la nota de entrada, incluyendo la plantilla de la sucursal
-    cursor.execute("""
-         SELECT ne.folio, ne.fecha_entrada_real, ne.requiere_traslado_extra, ne.costo_traslado_extra, ne.observaciones,
-             r.fecha_salida, r.fecha_entrada, r.direccion_obra, r.estado_renta, r.id_sucursal,
-               CONCAT(c.nombre, ' ', c.apellido1, ' ', c.apellido2) AS cliente_nombre,
-               c.codigo_cliente, c.telefono, c.calle, c.numero_exterior,
-               c.numero_interior, c.entre_calles, c.colonia, c.codigo_postal,
-               s.plantilla_renta,
-               uc.nombre_completo AS chofer_nombre,
-               ne.usuario_id AS creador_id,
-               CONCAT(uo.nombre, ' ', uo.apellido1, ' ', uo.apellido2) AS creador_nombre
-        FROM notas_entrada ne
-        JOIN rentas r ON ne.renta_id = r.id
-        JOIN clientes c ON r.cliente_id = c.id
-        JOIN sucursales s ON r.id_sucursal = s.id
-        LEFT JOIN choferes uc ON ne.chofer_recoleccion_id = uc.id
-        LEFT JOIN usuarios uo ON ne.usuario_id = uo.id
-        WHERE ne.id = %s
-    """, (nota_entrada_id,))
-    nota = cursor.fetchone()
+        if not nota:
+            return "Nota de entrada no encontrada", 404
 
-    if not nota:
+        # Obtener piezas de la nota de entrada
+        cursor.execute("""
+            SELECT ned.cantidad_esperada, ned.cantidad_recibida, ned.cantidad_buena, ned.cantidad_danada,
+                   ned.cantidad_sucia, ned.cantidad_perdida, ned.observaciones_pieza, p.nombre_pieza
+            FROM notas_entrada_detalle ned
+            JOIN piezas p ON ned.id_pieza = p.id_pieza
+            WHERE ned.nota_entrada_id = %s
+            ORDER BY p.nombre_pieza
+        """, (nota_entrada_id,))
+        piezas = cursor.fetchall()
+
+        # Verificar si hay piezas con problemas (dañadas, sucias o perdidas)
+        hay_piezas_problematicas = any(
+            (pieza['cantidad_danada'] and pieza['cantidad_danada'] > 0) or
+            (pieza['cantidad_sucia'] and pieza['cantidad_sucia'] > 0) or
+            (pieza['cantidad_perdida'] and pieza['cantidad_perdida'] > 0)
+            for pieza in piezas
+        )
+
+        # Nombre de quien recibió el equipo: el usuario que generó la nota originalmente.
+        # Si la nota es de antes de registrar usuario_id, se usa el usuario en sesión como respaldo.
+        usuario_nombre = "USUARIO NO IDENTIFICADO"
+        if nota.get('creador_nombre'):
+            usuario_nombre = nota['creador_nombre'].upper()
+        else:
+            usuario_id = session.get('user_id')
+            if usuario_id:
+                cursor.execute("""
+                    SELECT CONCAT(nombre, ' ', apellido1, ' ', apellido2) as nombre_completo
+                    FROM usuarios
+                    WHERE id = %s
+                """, (usuario_id,))
+                usuario_row = cursor.fetchone()
+                if usuario_row:
+                    usuario_nombre = usuario_row['nombre_completo'].upper()
+    finally:
         cursor.close()
         conn.close()
-        return "Nota de entrada no encontrada", 404
-
-    # Obtener piezas de la nota de entrada
-    cursor.execute("""
-        SELECT ned.cantidad_esperada, ned.cantidad_recibida, ned.cantidad_buena, ned.cantidad_danada, 
-               ned.cantidad_sucia, ned.cantidad_perdida, ned.observaciones_pieza, p.nombre_pieza
-        FROM notas_entrada_detalle ned
-        JOIN piezas p ON ned.id_pieza = p.id_pieza
-        WHERE ned.nota_entrada_id = %s
-        ORDER BY p.nombre_pieza
-    """, (nota_entrada_id,))
-    piezas = cursor.fetchall()
-
-    # Verificar si hay piezas con problemas (dañadas, sucias o perdidas)
-    hay_piezas_problematicas = any(
-        (pieza['cantidad_danada'] and pieza['cantidad_danada'] > 0) or
-        (pieza['cantidad_sucia'] and pieza['cantidad_sucia'] > 0) or
-        (pieza['cantidad_perdida'] and pieza['cantidad_perdida'] > 0)
-        for pieza in piezas
-    )
-
-    # Nombre de quien recibió el equipo: el usuario que generó la nota originalmente.
-    # Si la nota es de antes de registrar usuario_id, se usa el usuario en sesión como respaldo.
-    usuario_nombre = "USUARIO NO IDENTIFICADO"
-    if nota.get('creador_nombre'):
-        usuario_nombre = nota['creador_nombre'].upper()
-    else:
-        usuario_id = session.get('user_id')
-        if usuario_id:
-            cursor.execute("""
-                SELECT CONCAT(nombre, ' ', apellido1, ' ', apellido2) as nombre_completo
-                FROM usuarios
-                WHERE id = %s
-            """, (usuario_id,))
-            usuario_row = cursor.fetchone()
-            if usuario_row:
-                usuario_nombre = usuario_row['nombre_completo'].upper()
-
-    cursor.close()
-    conn.close()
 
     # --- GENERAR PDF COMPLETO ---
     packet = BytesIO()
@@ -1178,15 +1175,17 @@ def generar_pdf_nota_entrada(nota_entrada_id):
 def generar_pdf_nota_entrada_por_renta(renta_id):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    cursor.execute("""
-        SELECT id FROM notas_entrada
-        WHERE renta_id = %s
-        ORDER BY id DESC
-        LIMIT 1
-    """, (renta_id,))
-    nota = cursor.fetchone()
-    cursor.close()
-    conn.close()
+    try:
+        cursor.execute("""
+            SELECT id FROM notas_entrada
+            WHERE renta_id = %s
+            ORDER BY id DESC
+            LIMIT 1
+        """, (renta_id,))
+        nota = cursor.fetchone()
+    finally:
+        cursor.close()
+        conn.close()
     if not nota:
         return f"No hay nota de entrada para la renta {renta_id}", 404
     return redirect(url_for('notas_entrada.generar_pdf_nota_entrada', nota_entrada_id=nota['id']))
@@ -1216,76 +1215,76 @@ def _generar_pdf_nota_entrada_multiple(rentas_consolidadas):
 
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
+    try:
 
-    renta_ids = [r['renta_id'] for r in rentas_consolidadas]
-    nota_entrada_id_por_renta = {r['renta_id']: r['nota_entrada_id'] for r in rentas_consolidadas}
+        renta_ids = [r['renta_id'] for r in rentas_consolidadas]
+        nota_entrada_id_por_renta = {r['renta_id']: r['nota_entrada_id'] for r in rentas_consolidadas}
 
-    # Cabecera: folio, fecha y observaciones se toman de la primera nota (todas
-    # comparten el mismo folio impreso, generado en el mismo momento)
-    primer_nota_entrada_id = rentas_consolidadas[0]['nota_entrada_id']
-    cursor.execute("""
-        SELECT ne.folio, ne.fecha_entrada_real, ne.observaciones, ne.usuario_id AS creador_id,
-               ne.requiere_traslado_extra, ne.costo_traslado_extra,
-               CONCAT(uo.nombre, ' ', uo.apellido1, ' ', uo.apellido2) AS creador_nombre,
-               uc.nombre_completo AS chofer_recoleccion_nombre
-        FROM notas_entrada ne
-        LEFT JOIN usuarios uo ON ne.usuario_id = uo.id
-        LEFT JOIN choferes uc ON ne.chofer_recoleccion_id = uc.id
-        WHERE ne.id = %s
-    """, (primer_nota_entrada_id,))
-    nota = cursor.fetchone()
-    if not nota:
+        # Cabecera: folio, fecha y observaciones se toman de la primera nota (todas
+        # comparten el mismo folio impreso, generado en el mismo momento)
+        primer_nota_entrada_id = rentas_consolidadas[0]['nota_entrada_id']
+        cursor.execute("""
+            SELECT ne.folio, ne.fecha_entrada_real, ne.observaciones, ne.usuario_id AS creador_id,
+                   ne.requiere_traslado_extra, ne.costo_traslado_extra,
+                   CONCAT(uo.nombre, ' ', uo.apellido1, ' ', uo.apellido2) AS creador_nombre,
+                   uc.nombre_completo AS chofer_recoleccion_nombre
+            FROM notas_entrada ne
+            LEFT JOIN usuarios uo ON ne.usuario_id = uo.id
+            LEFT JOIN choferes uc ON ne.chofer_recoleccion_id = uc.id
+            WHERE ne.id = %s
+        """, (primer_nota_entrada_id,))
+        nota = cursor.fetchone()
+        if not nota:
+            return "Nota de entrada no encontrada", 404
+
+        cursor.execute(f"""
+            SELECT r.id, r.folio, r.direccion_obra, r.id_sucursal, r.estado_renta,
+                   CONCAT(c.nombre, ' ', c.apellido1, ' ', c.apellido2) AS cliente_nombre,
+                   c.codigo_cliente, c.telefono, c.calle, c.numero_exterior, c.numero_interior,
+                   c.entre_calles, c.colonia, c.codigo_postal, s.plantilla_renta
+            FROM rentas r
+            JOIN clientes c ON r.cliente_id = c.id
+            JOIN sucursales s ON r.id_sucursal = s.id
+            WHERE r.id IN ({','.join(['%s'] * len(renta_ids))})
+        """, tuple(renta_ids))
+        rentas_info = {r['id']: r for r in cursor.fetchall()}
+
+        nota_salida_ids = []
+        for renta_id in renta_ids:
+            cursor.execute("SELECT nota_salida_id FROM notas_entrada WHERE id = %s", (nota_entrada_id_por_renta[renta_id],))
+            ns_row = cursor.fetchone()
+            if ns_row:
+                nota_salida_ids.append((renta_id, ns_row['nota_salida_id']))
+
+        if nota_salida_ids:
+            ids_unicos = list({ns_id for _, ns_id in nota_salida_ids})
+            cursor.execute(f"""
+                SELECT id, folio FROM notas_salida WHERE id IN ({','.join(['%s'] * len(ids_unicos))})
+            """, tuple(ids_unicos))
+            folio_por_nota_salida = {r['id']: r['folio'] for r in cursor.fetchall()}
+            for renta_id, ns_id in nota_salida_ids:
+                if renta_id in rentas_info:
+                    rentas_info[renta_id]['folio_salida'] = folio_por_nota_salida.get(ns_id)
+
+        piezas_por_renta = {}
+        for renta_id in renta_ids:
+            cursor.execute("""
+                SELECT ned.cantidad_esperada, ned.cantidad_recibida, ned.cantidad_buena,
+                       ned.cantidad_danada, ned.cantidad_sucia, ned.cantidad_perdida, p.nombre_pieza
+                FROM notas_entrada_detalle ned
+                JOIN piezas p ON ned.id_pieza = p.id_pieza
+                WHERE ned.nota_entrada_id = %s
+                ORDER BY p.nombre_pieza
+            """, (nota_entrada_id_por_renta[renta_id],))
+            piezas_por_renta[renta_id] = cursor.fetchall()
+
+        usuario_nombre = nota['creador_nombre'].upper() if nota.get('creador_nombre') else "USUARIO NO IDENTIFICADO"
+        primera_renta = rentas_info[renta_ids[0]]
+        sucursal_id = primera_renta['id_sucursal']
+
+    finally:
         cursor.close()
         conn.close()
-        return "Nota de entrada no encontrada", 404
-
-    cursor.execute(f"""
-        SELECT r.id, r.folio, r.direccion_obra, r.id_sucursal, r.estado_renta,
-               CONCAT(c.nombre, ' ', c.apellido1, ' ', c.apellido2) AS cliente_nombre,
-               c.codigo_cliente, c.telefono, c.calle, c.numero_exterior, c.numero_interior,
-               c.entre_calles, c.colonia, c.codigo_postal, s.plantilla_renta
-        FROM rentas r
-        JOIN clientes c ON r.cliente_id = c.id
-        JOIN sucursales s ON r.id_sucursal = s.id
-        WHERE r.id IN ({','.join(['%s'] * len(renta_ids))})
-    """, tuple(renta_ids))
-    rentas_info = {r['id']: r for r in cursor.fetchall()}
-
-    nota_salida_ids = []
-    for renta_id in renta_ids:
-        cursor.execute("SELECT nota_salida_id FROM notas_entrada WHERE id = %s", (nota_entrada_id_por_renta[renta_id],))
-        ns_row = cursor.fetchone()
-        if ns_row:
-            nota_salida_ids.append((renta_id, ns_row['nota_salida_id']))
-
-    if nota_salida_ids:
-        ids_unicos = list({ns_id for _, ns_id in nota_salida_ids})
-        cursor.execute(f"""
-            SELECT id, folio FROM notas_salida WHERE id IN ({','.join(['%s'] * len(ids_unicos))})
-        """, tuple(ids_unicos))
-        folio_por_nota_salida = {r['id']: r['folio'] for r in cursor.fetchall()}
-        for renta_id, ns_id in nota_salida_ids:
-            if renta_id in rentas_info:
-                rentas_info[renta_id]['folio_salida'] = folio_por_nota_salida.get(ns_id)
-
-    piezas_por_renta = {}
-    for renta_id in renta_ids:
-        cursor.execute("""
-            SELECT ned.cantidad_esperada, ned.cantidad_recibida, ned.cantidad_buena,
-                   ned.cantidad_danada, ned.cantidad_sucia, ned.cantidad_perdida, p.nombre_pieza
-            FROM notas_entrada_detalle ned
-            JOIN piezas p ON ned.id_pieza = p.id_pieza
-            WHERE ned.nota_entrada_id = %s
-            ORDER BY p.nombre_pieza
-        """, (nota_entrada_id_por_renta[renta_id],))
-        piezas_por_renta[renta_id] = cursor.fetchall()
-
-    usuario_nombre = nota['creador_nombre'].upper() if nota.get('creador_nombre') else "USUARIO NO IDENTIFICADO"
-    primera_renta = rentas_info[renta_ids[0]]
-    sucursal_id = primera_renta['id_sucursal']
-
-    cursor.close()
-    conn.close()
 
     packet = BytesIO()
     can = canvas.Canvas(packet, pagesize=letter)

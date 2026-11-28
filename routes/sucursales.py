@@ -32,17 +32,19 @@ def sucursales():
 
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    _asegurar_columna_activo(cursor)
-    conn.commit()
+    try:
+        _asegurar_columna_activo(cursor)
+        conn.commit()
 
-    filtro_activo = 0 if ver_bajas == '1' else 1
-    cursor.execute("""
-        SELECT id, nombre, direccion, plantilla_renta, plantilla_cotizacion, activo
-        FROM sucursales WHERE activo = %s ORDER BY id ASC
-    """, (filtro_activo,))
-    lista_sucursales = cursor.fetchall()
-    cursor.close()
-    conn.close()
+        filtro_activo = 0 if ver_bajas == '1' else 1
+        cursor.execute("""
+            SELECT id, nombre, direccion, plantilla_renta, plantilla_cotizacion, activo
+            FROM sucursales WHERE activo = %s ORDER BY id ASC
+        """, (filtro_activo,))
+        lista_sucursales = cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
     return render_template('sucursales/index.html', sucursales=lista_sucursales, ver_bajas=ver_bajas)
 
 @sucursales_bp.route('/nueva', methods=['POST'])
@@ -61,32 +63,37 @@ def nueva_sucursal():
     # Insertar primero para obtener el id
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("INSERT INTO sucursales (nombre, direccion) VALUES (%s, %s)", (nombre, direccion))
-    sucursal_id = cursor.lastrowid
+    try:
+        cursor.execute("INSERT INTO sucursales (nombre, direccion) VALUES (%s, %s)", (nombre, direccion))
+        sucursal_id = cursor.lastrowid
 
-    # Manejar archivos PDF
-    carpeta_destino = 'static/notas/'
-    renta_file = request.files.get('plantilla_renta')
-    cotizacion_file = request.files.get('plantilla_cotizacion')
-    if renta_file and renta_file.filename.endswith('.pdf'):
-        renta_filename = f"sucursal_{sucursal_id}_renta.pdf"
-        renta_path = carpeta_destino + renta_filename
-        renta_file.save(renta_path)
-        plantilla_renta = renta_path
-    if cotizacion_file and cotizacion_file.filename.endswith('.pdf'):
-        cotizacion_filename = f"sucursal_{sucursal_id}_cotizacion.pdf"
-        cotizacion_path = carpeta_destino + cotizacion_filename
-        cotizacion_file.save(cotizacion_path)
-        plantilla_cotizacion = cotizacion_path
+        # Manejar archivos PDF
+        carpeta_destino = 'static/notas/'
+        renta_file = request.files.get('plantilla_renta')
+        cotizacion_file = request.files.get('plantilla_cotizacion')
+        if renta_file and renta_file.filename.endswith('.pdf'):
+            renta_filename = f"sucursal_{sucursal_id}_renta.pdf"
+            renta_path = carpeta_destino + renta_filename
+            renta_file.save(renta_path)
+            plantilla_renta = renta_path
+        if cotizacion_file and cotizacion_file.filename.endswith('.pdf'):
+            cotizacion_filename = f"sucursal_{sucursal_id}_cotizacion.pdf"
+            cotizacion_path = carpeta_destino + cotizacion_filename
+            cotizacion_file.save(cotizacion_path)
+            plantilla_cotizacion = cotizacion_path
 
-    # Actualizar sucursal con rutas de plantillas si existen
-    cursor.execute(
-        "UPDATE sucursales SET plantilla_renta=%s, plantilla_cotizacion=%s WHERE id=%s",
-        (plantilla_renta, plantilla_cotizacion, sucursal_id)
-    )
-    conn.commit()
-    cursor.close()
-    conn.close()
+        # Actualizar sucursal con rutas de plantillas si existen
+        cursor.execute(
+            "UPDATE sucursales SET plantilla_renta=%s, plantilla_cotizacion=%s WHERE id=%s",
+            (plantilla_renta, plantilla_cotizacion, sucursal_id)
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
 
     flash('Sucursal creada exitosamente.', 'success')
     return redirect(url_for('sucursales.sucursales'))
@@ -102,37 +109,41 @@ def editar_sucursal(id):
 
     conn = get_db_connection()
     cursor = conn.cursor()
+    try:
+        # Manejar archivos PDF
+        carpeta_destino = 'static/notas/'
+        renta_file = request.files.get('plantilla_renta')
+        cotizacion_file = request.files.get('plantilla_cotizacion')
+        if renta_file and renta_file.filename.endswith('.pdf'):
+            renta_filename = f"sucursal_{id}_renta.pdf"
+            renta_path = carpeta_destino + renta_filename
+            renta_file.save(renta_path)
+            plantilla_renta = renta_path
+        if cotizacion_file and cotizacion_file.filename.endswith('.pdf'):
+            cotizacion_filename = f"sucursal_{id}_cotizacion.pdf"
+            cotizacion_path = carpeta_destino + cotizacion_filename
+            cotizacion_file.save(cotizacion_path)
+            plantilla_cotizacion = cotizacion_path
 
-    # Manejar archivos PDF
-    carpeta_destino = 'static/notas/'
-    renta_file = request.files.get('plantilla_renta')
-    cotizacion_file = request.files.get('plantilla_cotizacion')
-    if renta_file and renta_file.filename.endswith('.pdf'):
-        renta_filename = f"sucursal_{id}_renta.pdf"
-        renta_path = carpeta_destino + renta_filename
-        renta_file.save(renta_path)
-        plantilla_renta = renta_path
-    if cotizacion_file and cotizacion_file.filename.endswith('.pdf'):
-        cotizacion_filename = f"sucursal_{id}_cotizacion.pdf"
-        cotizacion_path = carpeta_destino + cotizacion_filename
-        cotizacion_file.save(cotizacion_path)
-        plantilla_cotizacion = cotizacion_path
-
-    # Actualizar campos
-    update_query = "UPDATE sucursales SET nombre = %s, direccion = %s"
-    params = [nombre, direccion]
-    if plantilla_renta:
-        update_query += ", plantilla_renta = %s"
-        params.append(plantilla_renta)
-    if plantilla_cotizacion:
-        update_query += ", plantilla_cotizacion = %s"
-        params.append(plantilla_cotizacion)
-    update_query += " WHERE id = %s"
-    params.append(id)
-    cursor.execute(update_query, tuple(params))
-    conn.commit()
-    cursor.close()
-    conn.close()
+        # Actualizar campos
+        update_query = "UPDATE sucursales SET nombre = %s, direccion = %s"
+        params = [nombre, direccion]
+        if plantilla_renta:
+            update_query += ", plantilla_renta = %s"
+            params.append(plantilla_renta)
+        if plantilla_cotizacion:
+            update_query += ", plantilla_cotizacion = %s"
+            params.append(plantilla_cotizacion)
+        update_query += " WHERE id = %s"
+        params.append(id)
+        cursor.execute(update_query, tuple(params))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
 
     flash('Sucursal actualizada correctamente.', 'success')
     return redirect(url_for('sucursales.sucursales'))
@@ -144,29 +155,32 @@ def editar_sucursal(id):
 def baja_sucursal(id):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    _asegurar_columna_activo(cursor)
+    try:
+        _asegurar_columna_activo(cursor)
 
-    placeholders = ', '.join(['%s'] * len(ESTADOS_RENTA_ACTIVOS))
-    cursor.execute(f"""
-        SELECT COUNT(*) AS total FROM rentas
-        WHERE id_sucursal = %s AND LOWER(TRIM(estado_renta)) IN ({placeholders})
-    """, (id, *ESTADOS_RENTA_ACTIVOS))
-    rentas_activas = cursor.fetchone()['total']
+        placeholders = ', '.join(['%s'] * len(ESTADOS_RENTA_ACTIVOS))
+        cursor.execute(f"""
+            SELECT COUNT(*) AS total FROM rentas
+            WHERE id_sucursal = %s AND LOWER(TRIM(estado_renta)) IN ({placeholders})
+        """, (id, *ESTADOS_RENTA_ACTIVOS))
+        rentas_activas = cursor.fetchone()['total']
 
-    if rentas_activas > 0:
+        if rentas_activas > 0:
+            flash(
+                f'No se puede dar de baja: esta sucursal tiene {rentas_activas} renta(s) activa(s). '
+                'Espera a que finalicen o cancélalas antes de dar de baja la sucursal.',
+                'danger'
+            )
+            return redirect(url_for('sucursales.sucursales'))
+
+        cursor.execute("UPDATE sucursales SET activo = 0 WHERE id = %s", (id,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
         cursor.close()
         conn.close()
-        flash(
-            f'No se puede dar de baja: esta sucursal tiene {rentas_activas} renta(s) activa(s). '
-            'Espera a que finalicen o cancélalas antes de dar de baja la sucursal.',
-            'danger'
-        )
-        return redirect(url_for('sucursales.sucursales'))
-
-    cursor.execute("UPDATE sucursales SET activo = 0 WHERE id = %s", (id,))
-    conn.commit()
-    cursor.close()
-    conn.close()
 
     flash('Sucursal dada de baja. Su historial (rentas, clientes, inventario) sigue disponible; '
           'solo deja de aparecer para operaciones nuevas.', 'success')
@@ -179,11 +193,16 @@ def baja_sucursal(id):
 def reactivar_sucursal(id):
     conn = get_db_connection()
     cursor = conn.cursor()
-    _asegurar_columna_activo(cursor)
-    cursor.execute("UPDATE sucursales SET activo = 1 WHERE id = %s", (id,))
-    conn.commit()
-    cursor.close()
-    conn.close()
+    try:
+        _asegurar_columna_activo(cursor)
+        cursor.execute("UPDATE sucursales SET activo = 1 WHERE id = %s", (id,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+        conn.close()
 
     flash('Sucursal reactivada correctamente.', 'success')
     return redirect(url_for('sucursales.sucursales', ver_bajas='1'))
@@ -195,46 +214,49 @@ def reactivar_sucursal(id):
 def eliminar_sucursal(id):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    _asegurar_columna_activo(cursor)
+    try:
+        _asegurar_columna_activo(cursor)
 
-    # Solo se permite eliminar definitivamente si la sucursal nunca tuvo
-    # ninguna actividad real -- de lo contrario se rompería el historial
-    # (rentas, clientes, inventario, caja) que depende de este id.
-    cursor.execute("""
-        SELECT
-            (SELECT COUNT(*) FROM rentas WHERE id_sucursal = %s) AS rentas,
-            (SELECT COUNT(*) FROM clientes WHERE sucursal_id = %s) AS clientes,
-            (SELECT COUNT(*) FROM inventario_sucursal WHERE id_sucursal = %s) AS inventario,
-            (SELECT COUNT(*) FROM movimientos_caja WHERE sucursal_id = %s) AS movimientos_caja,
-            (SELECT COUNT(*) FROM usuarios WHERE sucursal_id = %s) AS usuarios
-    """, (id, id, id, id, id))
-    conteos = cursor.fetchone()
+        # Solo se permite eliminar definitivamente si la sucursal nunca tuvo
+        # ninguna actividad real -- de lo contrario se rompería el historial
+        # (rentas, clientes, inventario, caja) que depende de este id.
+        cursor.execute("""
+            SELECT
+                (SELECT COUNT(*) FROM rentas WHERE id_sucursal = %s) AS rentas,
+                (SELECT COUNT(*) FROM clientes WHERE sucursal_id = %s) AS clientes,
+                (SELECT COUNT(*) FROM inventario_sucursal WHERE id_sucursal = %s) AS inventario,
+                (SELECT COUNT(*) FROM movimientos_caja WHERE sucursal_id = %s) AS movimientos_caja,
+                (SELECT COUNT(*) FROM usuarios WHERE sucursal_id = %s) AS usuarios
+        """, (id, id, id, id, id))
+        conteos = cursor.fetchone()
 
-    if any(conteos.values()):
+        if any(conteos.values()):
+            detalle = ', '.join(f"{k}: {v}" for k, v in conteos.items() if v)
+            flash(
+                f'No se puede eliminar definitivamente: esta sucursal tiene registros asociados ({detalle}). '
+                'Solo se puede eliminar una sucursal que nunca haya tenido actividad. Usa "dar de baja" en su lugar.',
+                'danger'
+            )
+            return redirect(url_for('sucursales.sucursales', ver_bajas='1'))
+
+        cursor.execute("SELECT plantilla_renta, plantilla_cotizacion FROM sucursales WHERE id = %s", (id,))
+        sucursal = cursor.fetchone()
+        if sucursal:
+            for ruta in (sucursal.get('plantilla_renta'), sucursal.get('plantilla_cotizacion')):
+                if ruta and os.path.exists(ruta):
+                    try:
+                        os.remove(ruta)
+                    except OSError:
+                        pass
+
+        cursor.execute("DELETE FROM sucursales WHERE id = %s", (id,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
         cursor.close()
         conn.close()
-        detalle = ', '.join(f"{k}: {v}" for k, v in conteos.items() if v)
-        flash(
-            f'No se puede eliminar definitivamente: esta sucursal tiene registros asociados ({detalle}). '
-            'Solo se puede eliminar una sucursal que nunca haya tenido actividad. Usa "dar de baja" en su lugar.',
-            'danger'
-        )
-        return redirect(url_for('sucursales.sucursales', ver_bajas='1'))
-
-    cursor.execute("SELECT plantilla_renta, plantilla_cotizacion FROM sucursales WHERE id = %s", (id,))
-    sucursal = cursor.fetchone()
-    if sucursal:
-        for ruta in (sucursal.get('plantilla_renta'), sucursal.get('plantilla_cotizacion')):
-            if ruta and os.path.exists(ruta):
-                try:
-                    os.remove(ruta)
-                except OSError:
-                    pass
-
-    cursor.execute("DELETE FROM sucursales WHERE id = %s", (id,))
-    conn.commit()
-    cursor.close()
-    conn.close()
 
     flash('Sucursal eliminada definitivamente.', 'success')
     return redirect(url_for('sucursales.sucursales', ver_bajas='1'))
