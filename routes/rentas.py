@@ -534,19 +534,3 @@ def renovar_renta(renta_id):
         sucursal_id=sucursal_id or session.get('sucursal_id')
     ))
 
-###########################################################
-# ======================= API: RENTAS PENDIENTES =======================
-@rentas_bp.route('/api/rentas_pendientes/<int:renta_id>')
-@requiere_sesion()
-@requiere_permiso('ver_rentas')
-def api_rentas_pendientes(renta_id):
-    """Endpoint para obtener productos pendientes de una renta"""
-    success, msg, dir_obra, cl_nombre, pendientes = RentasService.obtener_productos_pendientes(renta_id)
-    if success:
-        return jsonify({
-            'success': True,
-            'direccion_obra': dir_obra,
-            'cliente_nombre': cl_nombre,
-            'pendientes': pendientes
-        })
-    return jsonify({'success': False, 'error': msg})
