@@ -473,12 +473,19 @@ document.addEventListener('DOMContentLoaded', function () {
                                 if (montoExactoHelp) montoExactoHelp.style.display = 'none';
                             }
                         } else {
-                            // Para otros métodos: usar total exacto, poner readonly en recibido, mostrar seguimiento
+                            // Para otros métodos: usar total exacto, poner readonly en recibido, mostrar seguimiento.
+                            // No se usa el valor en pantalla: si antes estaba seleccionado EFECTIVO
+                            // ya viene redondeado (ej. 511.56 -> 511.50) y la renta quedaría con
+                            // centavos pendientes. Se recalcula desde el total/saldo real.
+                            let montoExacto = tipo === 'abono'
+                                ? Math.round(saldoPendiente * 100) / 100
+                                : Math.round(totalConIva * 100) / 100;
+                            if (!(montoExacto > 0)) montoExacto = total;
                             if (pagoTotalElement) {
-                                pagoTotalElement.textContent = total.toFixed(2);
+                                pagoTotalElement.textContent = montoExacto.toFixed(2);
                             }
                             if (montoRecibido) {
-                                montoRecibido.value = total.toFixed(2);
+                                montoRecibido.value = montoExacto.toFixed(2);
                                 montoRecibido.setAttribute('readonly', 'readonly');
                             }
                             if (cambio) cambio.textContent = '0.00';
