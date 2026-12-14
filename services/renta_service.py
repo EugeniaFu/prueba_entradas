@@ -717,22 +717,6 @@ class RentasService:
     @staticmethod
     def crear_recoleccion_multiple(cliente_id, sucursal_id, renta_ids, chofer_recoleccion_id, observaciones, usuario_id,
                                     traslado_extra='ninguno', costo_traslado_extra=0):
-        """
-        Despacha al chofer a recoger varias rentas del mismo cliente/sucursal en un
-        solo viaje, porque alguna de ellas ya tiene traslado redondo/medio_regreso
-        pagado, o porque el cliente solicita ahora que vayan a recoger. Todavía NO
-        se capturan cantidades reales (no se sabe qué va a traer el chofer hasta
-        que regrese) -- esto solo crea, para cada renta, la misma nota "vacía"
-        (todo en cero) que ya genera hoy el primer paso del flujo de una sola
-        renta. La captura real (completa o parcial) se hace después, renta por
-        renta, con el botón normal "Generar Nota de Entrada": el sistema ya
-        detecta esa nota vacía pendiente y permite completarla con renovación,
-        cobro extra o pendiente, igual que siempre.
-
-        Se puede cobrar un traslado extra aunque alguna renta ya tenga traslado
-        pagado: si hay mucho equipo y no entra todo en una sola vuelta de la
-        camioneta, se necesita un viaje adicional que sí se cobra.
-        """
         if not renta_ids or len(renta_ids) < 2:
             return False, None, None, "Selecciona al menos 2 rentas para el despacho."
         if not chofer_recoleccion_id:
@@ -780,16 +764,11 @@ class RentasService:
                     'piezas_pendientes': pendientes
                 })
 
-            # Mismo folio compartido para todo el viaje; cada renta sigue generando
-            # su propia fila/id en notas_entrada, como siempre.
             folio = obtener_siguiente_folio_nota_sucursal(cursor, sucursal_id)
             primer_nota_entrada_id = None
 
             for idx, info in enumerate(info_rentas):
-                # El costo del traslado extra es por VIAJE, no por renta: si se
-                # guardara en cada fila, "Cobrar Extra" lo sugeriría una vez por
-                # cada renta y se cobraría varias veces el mismo viaje. Se carga
-                # una sola vez, en la primera renta del grupo.
+            
                 traslado_extra_fila = traslado_extra if idx == 0 else 'ninguno'
                 costo_traslado_extra_fila = costo_traslado_extra if idx == 0 else 0
 

@@ -24,6 +24,16 @@ def _asegurar_columna_activo(cursor):
         cursor.execute("ALTER TABLE sucursales ADD COLUMN activo TINYINT(1) NOT NULL DEFAULT 1")
 
 
+def asegurar_columna_plantilla_prefactura(cursor):
+    """Agrega la columna 'plantilla_prefactura' (plantilla de media carta con
+    dos membretes, para imprimir original y copia) si todavía no existe."""
+    try:
+        cursor.execute("SELECT plantilla_prefactura FROM sucursales LIMIT 1")
+        cursor.fetchall()
+    except Exception:
+        cursor.execute("ALTER TABLE sucursales ADD COLUMN plantilla_prefactura VARCHAR(255) NULL DEFAULT NULL")
+
+
 @sucursales_bp.route('/')
 @requiere_sesion()
 @requiere_permiso('ver_sucursales') # Asumiendo que quisieras un permiso para esto, o puedes usar 'ver_empleados' / validarlo para superadmin
@@ -34,11 +44,12 @@ def sucursales():
     cursor = conn.cursor(dictionary=True)
     try:
         _asegurar_columna_activo(cursor)
+        asegurar_columna_plantilla_prefactura(cursor)
         conn.commit()
 
         filtro_activo = 0 if ver_bajas == '1' else 1
         cursor.execute("""
-            SELECT id, nombre, direccion, plantilla_renta, plantilla_cotizacion, activo
+            SELECT id, nombre, direccion, plantilla_renta, plantilla_cotizacion, plantilla_prefactura, activo
             FROM sucursales WHERE activo = %s ORDER BY id ASC
         """, (filtro_activo,))
         lista_sucursales = cursor.fetchall()
@@ -55,6 +66,7 @@ def nueva_sucursal():
     direccion = request.form.get('direccion')
     plantilla_renta = None
     plantilla_cotizacion = None
+    plantilla_prefactura = None
 
     if not nombre or not direccion:
         flash('El nombre y la dirección son obligatorios.', 'danger')
@@ -64,6 +76,7 @@ def nueva_sucursal():
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
+        asegurar_columna_plantilla_prefactura(cursor)
         cursor.execute("INSERT INTO sucursales (nombre, direccion) VALUES (%s, %s)", (nombre, direccion))
         sucursal_id = cursor.lastrowid
 
@@ -71,6 +84,7 @@ def nueva_sucursal():
         carpeta_destino = 'static/notas/'
         renta_file = request.files.get('plantilla_renta')
         cotizacion_file = request.files.get('plantilla_cotizacion')
+        prefactura_file = request.files.get('plantilla_prefactura')
         if renta_file and renta_file.filename.endswith('.pdf'):
             renta_filename = f"sucursal_{sucursal_id}_renta.pdf"
             renta_path = carpeta_destino + renta_filename
@@ -81,11 +95,15 @@ def nueva_sucursal():
             cotizacion_path = carpeta_destino + cotizacion_filename
             cotizacion_file.save(cotizacion_path)
             plantilla_cotizacion = cotizacion_path
+        if prefactura_file and prefactura_file.filename.endswith('.pdf'):
+            prefactura_path = carpeta_destino + f"sucursal_{sucursal_id}_prefactura.pdf"
+            prefactura_file.save(prefactura_path)
+            plantilla_prefactura = prefactura_path
 
         # Actualizar sucursal con rutas de plantillas si existen
         cursor.execute(
-            "UPDATE sucursales SET plantilla_renta=%s, plantilla_cotizacion=%s WHERE id=%s",
-            (plantilla_renta, plantilla_cotizacion, sucursal_id)
+            "UPDATE sucursales SET plantilla_renta=%s, plantilla_cotizacion=%s, plantilla_prefactura=%s WHERE id=%s",
+            (plantilla_renta, plantilla_cotizacion, plantilla_prefactura, sucursal_id)
         )
         conn.commit()
     except Exception:
@@ -106,14 +124,18 @@ def editar_sucursal(id):
     direccion = request.form.get('direccion')
     plantilla_renta = None
     plantilla_cotizacion = None
+    plantilla_prefactura = None
 
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
+        asegurar_columna_plantilla_prefactura(cursor)
+
         # Manejar archivos PDF
         carpeta_destino = 'static/notas/'
         renta_file = request.files.get('plantilla_renta')
         cotizacion_file = request.files.get('plantilla_cotizacion')
+        prefactura_file = request.files.get('plantilla_prefactura')
         if renta_file and renta_file.filename.endswith('.pdf'):
             renta_filename = f"sucursal_{id}_renta.pdf"
             renta_path = carpeta_destino + renta_filename
@@ -124,6 +146,10 @@ def editar_sucursal(id):
             cotizacion_path = carpeta_destino + cotizacion_filename
             cotizacion_file.save(cotizacion_path)
             plantilla_cotizacion = cotizacion_path
+        if prefactura_file and prefactura_file.filename.endswith('.pdf'):
+            prefactura_path = carpeta_destino + f"sucursal_{id}_prefactura.pdf"
+            prefactura_file.save(prefactura_path)
+            plantilla_prefactura = prefactura_path
 
         # Actualizar campos
         update_query = "UPDATE sucursales SET nombre = %s, direccion = %s"
@@ -134,6 +160,9 @@ def editar_sucursal(id):
         if plantilla_cotizacion:
             update_query += ", plantilla_cotizacion = %s"
             params.append(plantilla_cotizacion)
+        if plantilla_prefactura:
+            update_query += ", plantilla_prefactura = %s"
+            params.append(plantilla_prefactura)
         update_query += " WHERE id = %s"
         params.append(id)
         cursor.execute(update_query, tuple(params))
@@ -239,10 +268,12 @@ def eliminar_sucursal(id):
             )
             return redirect(url_for('sucursales.sucursales', ver_bajas='1'))
 
-        cursor.execute("SELECT plantilla_renta, plantilla_cotizacion FROM sucursales WHERE id = %s", (id,))
+        asegurar_columna_plantilla_prefactura(cursor)
+        cursor.execute("SELECT plantilla_renta, plantilla_cotizacion, plantilla_prefactura FROM sucursales WHERE id = %s", (id,))
         sucursal = cursor.fetchone()
         if sucursal:
-            for ruta in (sucursal.get('plantilla_renta'), sucursal.get('plantilla_cotizacion')):
+            for ruta in (sucursal.get('plantilla_renta'), sucursal.get('plantilla_cotizacion'),
+                         sucursal.get('plantilla_prefactura')):
                 if ruta and os.path.exists(ruta):
                     try:
                         os.remove(ruta)
