@@ -9,6 +9,7 @@ from utils.datetime_utils import get_local_now
 
 # Importar función para registrar movimientos automáticos de caja
 from routes.caja import registrar_movimiento_automatico
+from routes.sucursales import asegurar_columna_plantilla_prefactura
 
 from reportlab.lib.pagesizes import letter
 from reportlab.pdfgen import canvas
@@ -1040,6 +1041,7 @@ def generar_pdf_prefactura(prefactura_id):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
     try:
+        asegurar_columna_plantilla_prefactura(cursor)
         cursor.execute("""
             SELECT p.*, r.fecha_entrada, r.fecha_salida, r.direccion_obra, r.metodo_pago, r.iva,
                    r.traslado, r.costo_traslado, r.id_sucursal,
@@ -1056,7 +1058,8 @@ def generar_pdf_prefactura(prefactura_id):
                    c.municipio,
                    c.estado,
                    c.rfc,
-                   s.plantilla_renta
+                   s.plantilla_renta,
+                   s.plantilla_prefactura
             FROM prefacturas p
             JOIN rentas r ON p.renta_id = r.id
             JOIN clientes c ON r.cliente_id = c.id
@@ -1176,10 +1179,22 @@ def generar_pdf_prefactura(prefactura_id):
         pass
 
     # === ORIGINAL Y COPIA EN UNA SOLA HOJA ===
-    # La plantilla trae dos membretes separados 390 pt; la nota se dibuja
-    # una vez en la mitad de arriba y otra igual en la mitad de abajo.
+    # Si la sucursal tiene plantilla de prefactura (media carta, 2 membretes),
+    # la nota se dibuja una vez en la mitad de arriba y otra igual en la de abajo.
+    # Si no la tiene, sale una sola nota en hoja completa con la plantilla de rentas.
+    plantilla_media_carta = None
+    if prefactura.get('plantilla_prefactura'):
+        ruta = os.path.join(current_app.root_path, prefactura['plantilla_prefactura'])
+        if os.path.exists(ruta):
+            plantilla_media_carta = ruta
+
     DISTANCIA_ENTRE_MEMBRETES = 380
-    for desplazamiento in (0, -DISTANCIA_ENTRE_MEMBRETES):
+    if plantilla_media_carta:
+        desplazamientos = (0, -DISTANCIA_ENTRE_MEMBRETES)
+    else:
+        desplazamientos = (0,)
+
+    for desplazamiento in desplazamientos:
         can.saveState()
         can.translate(0, desplazamiento)
 
@@ -1467,8 +1482,8 @@ def generar_pdf_prefactura(prefactura_id):
 
     # --- COMBINAR CON LA PLANTILLA DE LA SUCURSAL ---
     try:
-        plantilla_path = None
-        if prefactura.get('plantilla_renta'):
+        plantilla_path = plantilla_media_carta
+        if not plantilla_path and prefactura.get('plantilla_renta'):
             plantilla_path = os.path.join(current_app.root_path, prefactura['plantilla_renta'])
             if not os.path.exists(plantilla_path):
                 plantilla_path = None

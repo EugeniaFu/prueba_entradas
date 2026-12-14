@@ -956,15 +956,15 @@ def generar_pdf_nota_entrada(nota_entrada_id):
     # Fecha y hora de entrada
     can.setFont("Carlito", 12)
     fecha_entrada = nota['fecha_entrada_real'].strftime('%d/%m/%Y - %H:%M:%S')
-    can.drawRightString(575, 715, f"{fecha_entrada}")
+    can.drawRightString(575, 710, f"{fecha_entrada}")
     
 
     # === DATOS PRINCIPALES ===
     can.setFont("Courier-Bold", 23)
-    can.drawString(480, 732, "ENTRADA")
+    can.drawString(480, 725, "ENTRADA")
     
     can.setFont("Courier-Bold", 15)
-    can.drawString(36, 715, "RENTA DE EQUIPO")
+    can.drawString(36, 710, "RENTA DE EQUIPO")
 
     # Datos del cliente
     can.setFont("Carlito", 10)
@@ -1309,13 +1309,13 @@ def _generar_pdf_nota_entrada_multiple(rentas_consolidadas):
 
     can.setFont("Carlito", 12)
     fecha_entrada = nota['fecha_entrada_real'].strftime('%d/%m/%Y - %H:%M:%S')
-    can.drawRightString(575, 715, fecha_entrada)
+    can.drawRightString(575, 710, fecha_entrada)
 
     can.setFont("Courier-Bold", 23)
-    can.drawString(480, 732, "ENTRADA")
+    can.drawString(480, 725, "ENTRADA")
 
     can.setFont("Courier-Bold", 15)
-    can.drawString(36, 715, "RENTA DE EQUIPO")
+    can.drawString(36, 710, "RENTA DE EQUIPO")
 
     can.setFont("Carlito", 10)
     cliente_completo = f"{primera_renta['codigo_cliente']} - {primera_renta['cliente_nombre'].upper()}"

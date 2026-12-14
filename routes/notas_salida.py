@@ -406,15 +406,15 @@ def generar_pdf_nota_salida(nota_salida_id):
         # Fecha y hora de emisión
         can.setFont("Carlito", 12)
         fecha_emision = nota['fecha'].strftime('%d/%m/%Y - %H:%M:%S')
-        can.drawRightString(575, 715, f"{fecha_emision}")
+        can.drawRightString(575, 710, f"{fecha_emision}")
         
 
         # === DATOS PRINCIPALES ===
         can.setFont("Courier-Bold", 23)
-        can.drawString(496, 732, "SALIDA")
+        can.drawString(496, 725, "SALIDA")
         
         can.setFont("Courier-Bold", 15)
-        can.drawString(36, 715, "RENTA DE EQUIPO")
+        can.drawString(36, 710, "RENTA DE EQUIPO")
 
         # Datos del cliente
         can.setFont("Carlito", 10)

@@ -45,6 +45,7 @@
                     <th>Dirección</th>
                     <th>PDF Renta</th>
                     <th>PDF Cotización</th>
+                    <th>PDF Prefactura</th>
                     <th class="text-center">Estatus</th>
                     <th class="text-center">Acciones</th>
                 </tr>
@@ -69,6 +70,15 @@
                     <td class="text-center">
                         {% if sucursal.plantilla_cotizacion %}
                             <a href="/{{ sucursal.plantilla_cotizacion }}" target="_blank" title="Ver plantilla de cotización">
+                                <i class="bi bi-file-earmark-pdf text-danger" style="font-size:1.5rem;"></i>
+                            </a>
+                        {% else %}
+                            <span class="text-muted">-</span>
+                        {% endif %}
+                    </td>
+                    <td class="text-center">
+                        {% if sucursal.plantilla_prefactura %}
+                            <a href="/{{ sucursal.plantilla_prefactura }}" target="_blank" title="Ver plantilla de prefactura">
                                 <i class="bi bi-file-earmark-pdf text-danger" style="font-size:1.5rem;"></i>
                             </a>
                         {% else %}
@@ -133,6 +143,10 @@
                                         <label for="plantilla_cotizacion" class="form-label">Plantilla PDF para Cotizaciones (opcional)</label>
                                         <input type="file" class="form-control" name="plantilla_cotizacion" accept="application/pdf">
                                     </div>
+                                    <div class="mb-3">
+                                        <label for="plantilla_prefactura" class="form-label">Plantilla PDF para Prefactura - media carta, 2 membretes (opcional)</label>
+                                        <input type="file" class="form-control" name="plantilla_prefactura" accept="application/pdf">
+                                    </div>
                                 </div>
                                 <div class="modal-footer">
                                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
@@ -145,7 +159,7 @@
                 {% endfor %}
                 {% if not sucursales %}
                 <tr>
-                    <td colspan="7" class="text-center text-muted">
+                    <td colspan="8" class="text-center text-muted">
                         {{ 'No hay sucursales dadas de baja.' if ver_bajas == '1' else 'No hay sucursales registradas.' }}
                     </td>
                 </tr>
@@ -158,7 +172,7 @@
 <!-- Modal Nueva Sucursal -->
 <div class="modal fade" id="modalNuevaSucursal" tabindex="-1" aria-labelledby="modalNuevaLabel" aria-hidden="true">
     <div class="modal-dialog">
-        <form method="post" action="{{ url_for('sucursales.nueva_sucursal') }}">
+        <form method="post" action="{{ url_for('sucursales.nueva_sucursal') }}" enctype="multipart/form-data">
             <div class="modal-content">
                 <div class="modal-header modal-header-azul">
                     <h5 class="modal-title" id="modalNuevaLabel"><i class="bi bi-plus-circle"></i> Agregar Nueva Sucursal</h5>
@@ -180,6 +194,10 @@
                         <div class="mb-3">
                             <label for="plantilla_cotizacion" class="form-label">Plantilla PDF para Cotizaciones (opcional)</label>
                             <input type="file" class="form-control" name="plantilla_cotizacion" accept="application/pdf">
+                        </div>
+                        <div class="mb-3">
+                            <label for="plantilla_prefactura" class="form-label">Plantilla PDF para Prefactura - media carta, 2 membretes (opcional)</label>
+                            <input type="file" class="form-control" name="plantilla_prefactura" accept="application/pdf">
                         </div>
                 </div>
                 <div class="modal-footer">
