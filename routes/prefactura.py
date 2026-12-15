@@ -250,9 +250,6 @@ def registrar_pago_prefactura(renta_id):
         cursor = conn.cursor()
         try:
 
-            # Misma regla que el aviso del frontend: una renta indefinida no se
-            # puede cobrar hasta registrar su fecha de entrada (su total actual
-            # es provisional, 1 día a precio_dia).
             cursor.execute("SELECT fecha_entrada FROM rentas WHERE id = %s", (renta_id,))
             fila_fecha = cursor.fetchone()
             if not fila_fecha or not fila_fecha[0]:
@@ -1203,7 +1200,7 @@ def generar_pdf_prefactura(prefactura_id):
 
    
     MAX_PRODUCTOS_MEDIA_CARTA = 7
-    MAX_PRODUCTOS_CON_ABONOS = 4
+    MAX_PRODUCTOS_CON_ABONOS = 3
     MAX_ABONOS_MEDIA_CARTA = 2
 
     num_abonos = sum(1 for pago in historial_pagos if pago['tipo'] == 'abono')
@@ -1224,11 +1221,11 @@ def generar_pdf_prefactura(prefactura_id):
     
         # === TÍTULO PRINCIPAL ===
         can.setFont("Courier-Bold", 15)
-        can.drawString(490, 728, "PREFACTURA")
+        can.drawString(490, 741, "PREFACTURA")
     
     
         # === DATOS DEL CLIENTE (ANIDADOS) ===
-        y_cliente = 717
+        y_cliente = 727
     
         can.setFont("Carlito", 10)
     
@@ -1277,7 +1274,7 @@ def generar_pdf_prefactura(prefactura_id):
         can.setFont("Carlito", 12)
     
         fecha_emision = prefactura['fecha_emision']
-        can.drawRightString(575, 715, f"{fecha_emision.strftime('%d/%m/%Y - %H:%M:%S')}")
+        can.drawRightString(575, 727, f"{fecha_emision.strftime('%d/%m/%Y - %H:%M:%S')}")
     
         # Folio (usar el folio guardado en la BD)
         can.setFont("Courier-Bold", 20)
@@ -1393,7 +1390,7 @@ def generar_pdf_prefactura(prefactura_id):
         
             can.setFont("Helvetica-Bold", 11)
             can.drawString(36, y_totales, "HISTORIAL DE PAGOS:")
-            y_totales -= 15
+            y_totales -= 12
         
             # Encabezados de tabla de pagos
             can.setFont("Helvetica-Bold", 8)
@@ -1435,7 +1432,7 @@ def generar_pdf_prefactura(prefactura_id):
             
                 y_totales -= 10
         
-            y_totales -= 10
+            y_totales -= 3
         
             # Resumen de pagos
             can.setFont("Helvetica-Bold", 10)
@@ -1445,7 +1442,7 @@ def generar_pdf_prefactura(prefactura_id):
         
             can.drawString(200, y_totales, "SALDO PENDIENTE:")
             can.drawRightString(350, y_totales, f"${saldo_pendiente:.2f}")
-            y_totales -= 20
+            y_totales -= 16
         
 
         else:
@@ -1628,9 +1625,6 @@ def generar_pdf_combinado(sucursal_id, folio):
     except Exception:
         pass
 
-    # Media carta (original + copia) si cabe; si no, hoja completa.
-    # Productos + métodos de pago juntos: máximo 6 (ej. 4 productos y 2 métodos,
-    # o 3 productos y 3 métodos)
     MAX_RENGLONES_COMBINADO = 6
     cabe_en_media_carta = (len(detalles) + len(filas)) <= MAX_RENGLONES_COMBINADO
     plantilla_media_carta, desplazamientos = preparar_media_carta(
