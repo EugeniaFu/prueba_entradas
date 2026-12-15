@@ -1178,21 +1178,32 @@ def generar_pdf_prefactura(prefactura_id):
     except:
         pass
 
-    # === ORIGINAL Y COPIA EN UNA SOLA HOJA ===
-    # Si la sucursal tiene plantilla de prefactura (media carta, 2 membretes),
-    # la nota se dibuja una vez en la mitad de arriba y otra igual en la de abajo.
-    # Si no la tiene, sale una sola nota en hoja completa con la plantilla de rentas.
+   
+    MAX_PRODUCTOS_MEDIA_CARTA = 7
+    MAX_PRODUCTOS_CON_ABONOS = 4
+    MAX_ABONOS_MEDIA_CARTA = 2
+
+    num_abonos = sum(1 for pago in historial_pagos if pago['tipo'] == 'abono')
+    if tiene_abonos:
+        cabe_en_media_carta = (len(detalles) <= MAX_PRODUCTOS_CON_ABONOS
+                               and num_abonos <= MAX_ABONOS_MEDIA_CARTA)
+    else:
+        cabe_en_media_carta = len(detalles) <= MAX_PRODUCTOS_MEDIA_CARTA
+
     plantilla_media_carta = None
-    if prefactura.get('plantilla_prefactura'):
+    if prefactura.get('plantilla_prefactura') and cabe_en_media_carta:
         ruta = os.path.join(current_app.root_path, prefactura['plantilla_prefactura'])
         if os.path.exists(ruta):
             plantilla_media_carta = ruta
 
     DISTANCIA_ENTRE_MEMBRETES = 380
+    # El membrete de la plantilla de rentas es más alto que el de la de prefactura;
+    # en hoja completa la nota se baja un poco para que no lo tape.
+    AJUSTE_HOJA_COMPLETA = 18
     if plantilla_media_carta:
         desplazamientos = (0, -DISTANCIA_ENTRE_MEMBRETES)
     else:
-        desplazamientos = (0,)
+        desplazamientos = (-AJUSTE_HOJA_COMPLETA,)
 
     for desplazamiento in desplazamientos:
         can.saveState()
