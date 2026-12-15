@@ -13,6 +13,9 @@ from utils.decorators import requiere_sesion, requiere_permiso
 
 # Importar función para registrar movimientos automáticos de caja
 from routes.caja import registrar_movimiento_automatico
+from routes.sucursales import asegurar_columna_plantilla_prefactura
+# Funciones del PDF de prefactura, para que el cobro extra salga con el mismo diseño
+from routes.prefactura import dibujar_renglon_datos, dibujar_importante, preparar_media_carta
 from reportlab.pdfbase.ttfonts import TTFont
 import os
 
@@ -354,27 +357,24 @@ def generar_pdf_cobro_extra(cobro_extra_id):
         if usuario_row:
             usuario_nombre = usuario_row['nombre_completo'].upper()
     
-    # === OBTENER PLANTILLA DE LA SUCURSAL ===
-    sucursal_id = None
-    plantilla_renta = None
+    # === PLANTILLAS DE LA SUCURSAL: prefactura (media carta) y renta (hoja completa) ===
+    plantillas = {}
     conn2 = None
     cursor2 = None
     try:
         conn2 = get_db_connection()
         cursor2 = conn2.cursor(dictionary=True)
+        asegurar_columna_plantilla_prefactura(cursor2)
         # Buscar sucursal de la renta asociada
         cursor2.execute("""
-            SELECT s.id as sucursal_id, s.plantilla_renta
+            SELECT s.plantilla_renta, s.plantilla_prefactura
             FROM rentas r
             JOIN sucursales s ON r.id_sucursal = s.id
             WHERE r.id = %s
         """, (cobro['renta_id'],))
-        sucursal_row = cursor2.fetchone()
-        if sucursal_row:
-            sucursal_id = sucursal_row['sucursal_id']
-            plantilla_renta = sucursal_row['plantilla_renta']
+        plantillas = cursor2.fetchone() or {}
     except Exception as e:
-        print(f"Error obteniendo plantilla_renta: {e}")
+        print(f"Error obteniendo plantillas de la sucursal: {e}")
     finally:
         if cursor2:
             cursor2.close()
@@ -384,7 +384,7 @@ def generar_pdf_cobro_extra(cobro_extra_id):
     cursor.close()
     conn.close()
 
-    # --- GENERAR PDF COMPLETO ---
+    # --- GENERAR PDF (mismo diseño que la prefactura) ---
     packet = BytesIO()
     can = canvas.Canvas(packet, pagesize=letter)
 
@@ -396,263 +396,229 @@ def generar_pdf_cobro_extra(cobro_extra_id):
     except:
         pass
 
-    # === TÍTULO PRINCIPAL ===
-    can.setFont("Courier-Bold", 15)
-    can.drawString(490, 732, "PREFACTURA")
-    
-    # === DATOS DEL CLIENTE ===
-    y_cliente = 715
-    can.setFont("Carlito", 10)
-    
-    # Código y nombre del cliente
-    cliente_codigo_nombre = f"{cobro['codigo_cliente']} - {cobro['cliente_nombre'].upper()}"
-    can.drawString(36, y_cliente, f"CLIENTE: {cliente_codigo_nombre}")
-    y_cliente -= 13
-    
-    # Teléfono
-    can.drawString(36, y_cliente, f"TELÉFONO: {cobro['telefono'] or 'NO REGISTRADO'}")
-    y_cliente -= 13
-    
-    # Correo
-    can.drawString(36, y_cliente, f"CORREO: {cobro['correo'] or 'NO REGISTRADO'}")
-    y_cliente -= 13
-    
-    # Dirección completa
-    direccion_completa = cobro['calle'] or ''
-    if cobro['numero_exterior']:
-        direccion_completa += f" #{cobro['numero_exterior']}"
-    if cobro['numero_interior']:
-        direccion_completa += f", INT. {cobro['numero_interior']}"
-    if cobro['entre_calles']:
-        direccion_completa += f" (ENTRE {cobro['entre_calles']})"
-    if cobro['colonia']:
-        direccion_completa += f", COL. {cobro['colonia']}"
-    if cobro['codigo_postal']:
-        direccion_completa += f" - C.P. {cobro['codigo_postal']}"
-
-    direccion_texto = f"DIRECCIÓN: {direccion_completa.upper()}"
-   
-    direccion_lines = simpleSplit(direccion_texto, "Carlito", 10, 530)
-    for line in direccion_lines:
-        can.drawString(36, y_cliente, line)
-        y_cliente -= 13
-    
-    # Estado y Municipio
-    can.drawString(36, y_cliente, f"ESTADO: {cobro['estado'] or 'NO REGISTRADO'.upper()}")
-    can.drawString(290, y_cliente, f"MUNICIPIO: {cobro['municipio'] or 'NO REGISTRADO'.upper()}")
-    y_cliente -= 13
-    
-    # RFC y Facturable
-    can.drawString(36, y_cliente, f"RFC: {cobro['rfc'] or 'NO REGISTRADO'.upper()}")
-    facturable_texto = "SÍ" if cobro['facturable'] else "NO"
-    can.drawString(290, y_cliente, f"FACTURABLE: {facturable_texto}")
-    y_cliente -= 20
-    
-    # === FECHA Y HORA DE EMISIÓN ===
-    can.setFont("Carlito", 12)
-    fecha_emision = cobro['fecha']
-    can.drawRightString(575, 715, f"{fecha_emision.strftime('%d/%m/%Y - %H:%M:%S')}")
-    
-    # Folio (usar el folio guardado en la BD)
-    can.setFont("Courier-Bold", 20)
-    folio_consecutivo = cobro['folio']  # Usar el folio guardado
-    can.drawRightString(575, 690, f"#{str(folio_consecutivo).zfill(4)}")
-
-    # === TABLA DE PRODUCTOS ===
-    y_tabla = y_cliente - 5
-    
-    # Línea superior de encabezados
-    can.line(28, y_tabla + 20, 585, y_tabla + 20)
-    
-    # Encabezados de tabla
-    can.setFont("Helvetica-Bold", 9)
-    can.drawString(36, y_tabla + 10, "DESCRIPCIÓN")
-    can.drawRightString(320, y_tabla + 10, "TIPO")
-    can.drawRightString(380, y_tabla + 10, "CANT.")
-    can.drawRightString(460, y_tabla + 10, "PRECIO UNIT.")
-    can.drawRightString(570, y_tabla + 10, "SUBTOTAL")
-    
-    # Línea inferior de encabezados
-    can.line(28, y_tabla + 5, 585, y_tabla + 5)
-    y_tabla -= 15
-    
-    # Datos de productos
-    can.setFont("Carlito", 10)
-    subtotal_general = 0
-    
-    for item in detalles:
-        # Descripción del daño
-        if item['nombre_pieza']:
-            descripcion = item['nombre_pieza'][:25].upper()
-        else:
-            descripcion = "TRASLADO EXTRA"
-        
-        can.drawString(36, y_tabla + 5, descripcion)
-        can.drawRightString(320, y_tabla + 5, item['tipo_afectacion'][:8].upper())
-        can.drawRightString(380, y_tabla + 5, str(item['cantidad']))
-        can.drawRightString(460, y_tabla + 5, f"${item['costo_unitario']:.2f}")
-        can.drawRightString(570, y_tabla + 5, f"${item['subtotal']:.2f}")
-        
-        subtotal_general += float(item['subtotal'])
-        y_tabla -= 13
-        
-        if y_tabla < 300:
-            break
-    
-    y_tabla -= 5
-
-    # === LÍNEA DIVISORA Y TOTALES ===
-    can.line(28, y_tabla + 15, 585, y_tabla + 15)
-    
-    espacio_3mm = 10
-    can.setFont("Carlito", 11)
-    y_totales = y_tabla + 10 - espacio_3mm
-
-    # PERÍODO DE RENTA (AL LADO IZQUIERDO DEL SUBTOTAL)
-    periodo_renta = f"{cobro['fecha_salida'].strftime('%d/%m/%Y')}"
-    if cobro['fecha_entrada']:
-        periodo_renta += f" - {cobro['fecha_entrada'].strftime('%d/%m/%Y')}"
-    else:
-        periodo_renta += " - Indefinido"
-    can.setFont("Helvetica-Bold", 10)
-    can.drawString(36, y_totales, f"PERIODO DE RENTA: {periodo_renta}")
-
-    # Subtotal de productos (AL LADO DERECHO)
-    can.setFont("Carlito", 10)
-    can.drawString(400, y_totales, "SUBTOTAL:")
-    can.drawRightString(570, y_totales, f"${cobro['subtotal']:.2f}")
-    y_totales -= 12
-
-    # IVA
-    can.drawString(400, y_totales, "IVA (16%):")
-    can.drawRightString(570, y_totales, f"${cobro['iva']:.2f}")
-    y_totales -= 12
-
-    # Total de la renta
-    can.setFont("Helvetica-Bold", 9)
-    can.drawString(400, y_totales, "TOTAL RENTA:")
-    can.drawRightString(570, y_totales, f"${cobro['total']:.2f}")
-    
-    # === TOTAL EN LETRAS (AL LADO IZQUIERDO DEL TOTAL RENTA) ===
-    total_extra = float(cobro['total'])
-    monto_entero = int(total_extra)
-    monto_centavos = int(round((total_extra - monto_entero) * 100))
-    monto_letras = num2words(monto_entero, lang='es').upper()
-    if monto_centavos > 0:
-        monto_letras = f"SON: {monto_letras} PESOS CON {monto_centavos:02d}/100 M.N."
-    else:
-        monto_letras = f"SON: {monto_letras} PESOS 00/100 M.N."
-
-    can.setFont("Carlito", 9)
-    monto_letras_lines = simpleSplit(monto_letras, "Carlito", 9, 350)
-    y_letras = y_totales
-    for line in monto_letras_lines:
-        can.drawString(36, y_letras, line)
-        y_letras -= 10
-    
-    lines_used = len(monto_letras_lines)
-    y_totales -= max(12, lines_used * 10)
-
-    # === INFORMACIÓN SIMPLE DE PAGO ===
-    can.setFont("Carlito", 10)
-    can.drawString(400, y_totales, "MÉTODO/PAGO:")
-    can.drawRightString(570, y_totales, f"{cobro['metodo_pago']}")
-    y_totales -= 12
-    
-    # Mostrar información de cambio si es efectivo y hay cambio
-    if (cobro.get('monto_recibido') and 
-        cobro.get('cambio') and 
-        float(cobro['cambio']) > 0):
-        
-        can.setFont("Carlito", 10)
-        can.drawString(400, y_totales, f"RECIBIDO:")
-        can.drawRightString(570, y_totales, f"${float(cobro['monto_recibido']):.2f}")
-        y_totales -= 12
-        
-        can.drawString(400, y_totales, f"CAMBIO:")
-        can.drawRightString(570, y_totales, f"${float(cobro['cambio']):.2f}")
-        y_totales -= 12
-
-    # === AVISOS IMPORTANTES PARA EL CLIENTE ===
-    y_avisos = y_totales - 15 
-
-    # Línea separadora para los avisos
-    can.line(28, y_avisos + 20, 585, y_avisos + 20)
-    y_avisos -= 2
-
-    # REQUISITOS DE CLIENTE
-    can.setFont("Helvetica-Bold", 10)
-    can.drawString(60, y_avisos, "REQUISITOS DEL CLIENTE:")
-    y_avisos -= 12
-
-    can.setFont("Carlito", 8)
-    can.drawString(60, y_avisos, "LOS SIGUIENTES DOCUMENTOS PUEDEN SER EN IMAGEN O EN COPIA IMPRESA:")
-    y_avisos -= 12
-
-    can.drawString(70, y_avisos, "• IDENTIFICACIÓN OFICIAL.")
-    y_avisos -= 10
-
-    can.drawString(70, y_avisos, "• LICENCIA DE CONDUCIR.")
-    y_avisos -= 10
-
-    can.drawString(70, y_avisos, "• CONSTANCIA DE SITUACIÓN FISCAL.")
-    y_avisos -= 10
-
-    can.drawString(70, y_avisos, "• COMPROBANTE DE DOMICILIO.")
-    y_avisos -= 15
-
-    # REQUISITOS DE RENTA
-    can.setFont("Helvetica-Bold", 10)
-    can.drawString(60, y_avisos, "REQUISITOS DE RENTA:")
-    y_avisos -= 11
-
-    can.setFont("Carlito", 8)
-    can.drawString(70, y_avisos, "• SE REQUIERE EL PAGO COMPLETO POR ADELANTADO DE LA RENTA.")
-    y_avisos -= 10
-
-    can.drawString(70, y_avisos, "• UBICACIÓN EXACTA DE LA OBRA (POR GOOGLE MAPS)")
-    y_avisos -= 15
-
-    # ¡IMPORTANTE!
-    can.setFont("Helvetica-Bold", 10)
-    can.drawString(60, y_avisos, "¡IMPORTANTE!")
-    y_avisos -= 11
-
-    can.setFont("Carlito", 8)
-    can.drawString(70, y_avisos, "• EL PERIODO DE RENTA INCLUYE DOMINGOS, DÍAS INHÁBILES Y FESTIVOS.")
-    y_avisos -= 10
-
-    can.drawString(70, y_avisos, "• NO SE ARMA, NI SE DESARMA EL EQUIPO.")
-    y_avisos -= 10
-    
-    # === FIRMA DEL USUARIO ===
-    can.setFont("Carlito", 10)
-    can.line(60, y_avisos, 250, y_avisos)
-    y_avisos -= 15
-    
-    can.drawString(60, y_avisos, f"ATENDIDO POR: {usuario_nombre}")
-
-    # === OBSERVACIONES ===
+    # Observaciones (opcionales), en renglones de hasta 540 de ancho
+    obs_lines = []
     if cobro['observaciones']:
-        y_avisos -= 20
+        obs_lines = simpleSplit(f"OBSERVACIONES: {cobro['observaciones'].upper()}", "Carlito", 10, 540)
+
+    # Media carta (original + copia) hasta 7 renglones entre productos y
+    # observaciones, igual que la prefactura normal; 8 o más: hoja completa
+    MAX_PRODUCTOS_MEDIA_CARTA = 7
+    cabe_en_media_carta = (len(detalles) + len(obs_lines)) <= MAX_PRODUCTOS_MEDIA_CARTA
+    plantilla_media_carta, desplazamientos = preparar_media_carta(
+        plantillas.get('plantilla_prefactura'), cabe_en_media_carta)
+
+    for desplazamiento in desplazamientos:
+        can.saveState()
+        can.translate(0, desplazamiento)
+
+        # === TÍTULO PRINCIPAL ===
+        can.setFont("Courier-Bold", 15)
+        can.drawString(490, 728, "PREFACTURA")
+
+        # === DATOS DEL CLIENTE ===
+        y_cliente = 717
+        can.setFont("Carlito", 10)
+
+        # Código y nombre del cliente
+        cliente_codigo_nombre = f"{cobro['codigo_cliente']} - {cobro['cliente_nombre'].upper()}"
+        can.drawString(36, y_cliente, f"CLIENTE: {cliente_codigo_nombre}")
+        y_cliente -= 13
+
+        # Teléfono
+        can.drawString(36, y_cliente, f"TELÉFONO: {cobro['telefono'] or 'NO REGISTRADO'}")
+        y_cliente -= 13
+
+        # Dirección completa
+        direccion_completa = cobro['calle'] or ''
+        if cobro['numero_exterior']:
+            direccion_completa += f" #{cobro['numero_exterior']}"
+        if cobro['numero_interior']:
+            direccion_completa += f", INT. {cobro['numero_interior']}"
+        if cobro['entre_calles']:
+            direccion_completa += f" (ENTRE {cobro['entre_calles']})"
+        if cobro['colonia']:
+            direccion_completa += f", COL. {cobro['colonia']}"
+        if cobro['codigo_postal']:
+            direccion_completa += f" - C.P. {cobro['codigo_postal']}"
+
+        direccion_texto = f"DIRECCIÓN: {direccion_completa.upper()}"
+
+        # Ancho máximo 470 (hasta x≈505) para no encimarse con el folio
+        direccion_lines = simpleSplit(direccion_texto, "Carlito", 10, 470)
+        for line in direccion_lines:
+            can.drawString(36, y_cliente, line)
+            y_cliente -= 13
+
+        # Estado, Municipio, RFC y Facturable en un solo renglón
+        facturable_texto = "SÍ" if cobro['facturable'] else "NO"
+        dibujar_renglon_datos(can, 36, y_cliente, [
+            f"ESTADO: {(cobro['estado'] or 'NO REGISTRADO').upper()}",
+            f"MUNICIPIO: {(cobro['municipio'] or 'NO REGISTRADO').upper()}",
+            f"RFC: {(cobro['rfc'] or 'NO REGISTRADO').upper()}",
+            f"FACTURABLE: {facturable_texto}",
+        ], ancho_max=540)
+        y_cliente -= 20
+
+        # === FECHA Y HORA DE EMISIÓN ===
+        can.setFont("Carlito", 12)
+        fecha_emision = cobro['fecha']
+        can.drawRightString(575, 715, f"{fecha_emision.strftime('%d/%m/%Y - %H:%M:%S')}")
+
+        # Folio (usar el folio guardado en la BD)
+        can.setFont("Courier-Bold", 20)
+        folio_consecutivo = cobro['folio']
+        can.drawRightString(575, 690, f"#{str(folio_consecutivo).zfill(4)}")
+
+        # === TABLA DE PRODUCTOS ===
+        y_tabla = y_cliente - 5
+
+        # Línea superior de encabezados
+        can.line(28, y_tabla + 20, 585, y_tabla + 20)
+
+        # Encabezados de tabla
+        can.setFont("Helvetica-Bold", 9)
+        can.drawString(36, y_tabla + 10, "DESCRIPCIÓN")
+        can.drawRightString(320, y_tabla + 10, "TIPO")
+        can.drawRightString(380, y_tabla + 10, "CANT.")
+        can.drawRightString(460, y_tabla + 10, "PRECIO UNIT.")
+        can.drawRightString(570, y_tabla + 10, "SUBTOTAL")
+
+        # Línea inferior de encabezados
+        can.line(28, y_tabla + 5, 585, y_tabla + 5)
+        y_tabla -= 15
+
+        # Datos de productos
+        can.setFont("Carlito", 10)
+        for item in detalles:
+            # Descripción del daño
+            if item['nombre_pieza']:
+                descripcion = item['nombre_pieza'][:25].upper()
+            else:
+                descripcion = "TRASLADO EXTRA"
+
+            can.drawString(36, y_tabla + 5, descripcion)
+            can.drawRightString(320, y_tabla + 5, item['tipo_afectacion'][:8].upper())
+            can.drawRightString(380, y_tabla + 5, str(item['cantidad']))
+            can.drawRightString(460, y_tabla + 5, f"${item['costo_unitario']:.2f}")
+            can.drawRightString(570, y_tabla + 5, f"${item['subtotal']:.2f}")
+            y_tabla -= 13
+
+            if y_tabla < 300:
+                break
+
+        y_tabla -= 5
+
+        # === LÍNEA DIVISORA Y TOTALES ===
+        can.line(28, y_tabla + 15, 585, y_tabla + 15)
+
+        espacio_3mm = 10
+        y_totales = y_tabla + 10 - espacio_3mm  # 3mm debajo de la línea
+
+        # PERÍODO DE RENTA (AL LADO IZQUIERDO DEL SUBTOTAL)
+        periodo_renta = f"{cobro['fecha_salida'].strftime('%d/%m/%Y')}"
+        if cobro['fecha_entrada']:
+            periodo_renta += f" - {cobro['fecha_entrada'].strftime('%d/%m/%Y')}"
+        else:
+            periodo_renta += " - Indefinido"
+        can.setFont("Helvetica-Bold", 10)
+        can.drawString(36, y_totales, f"PERIODO DE RENTA: {periodo_renta}")
+
+        # Subtotal (AL LADO DERECHO)
+        can.setFont("Carlito", 10)
+        can.drawString(400, y_totales, "SUBTOTAL:")
+        can.drawRightString(570, y_totales, f"${cobro['subtotal']:.2f}")
+        y_totales -= 12
+
+        # IVA
+        can.drawString(400, y_totales, "IVA (16%):")
+        can.drawRightString(570, y_totales, f"${cobro['iva']:.2f}")
+        y_totales -= 12
+
+        # Total
+        can.setFont("Helvetica-Bold", 9)
+        can.drawString(400, y_totales, "TOTAL RENTA:")
+        can.drawRightString(570, y_totales, f"${cobro['total']:.2f}")
+
+        # === TOTAL EN LETRAS (AL LADO IZQUIERDO DEL TOTAL) ===
+        total_extra = float(cobro['total'])
+        monto_entero = int(total_extra)
+        monto_centavos = int(round((total_extra - monto_entero) * 100))
+        monto_letras = num2words(monto_entero, lang='es').upper()
+        if monto_centavos > 0:
+            monto_letras = f"SON: {monto_letras} PESOS CON {monto_centavos:02d}/100 M.N."
+        else:
+            monto_letras = f"SON: {monto_letras} PESOS 00/100 M.N."
+
         can.setFont("Carlito", 9)
-        obs_texto = f"OBSERVACIONES: {cobro['observaciones'].upper()}"
-        obs_lines = simpleSplit(obs_texto, "Carlito", 13, 550)
-        for line in obs_lines:
-            if y_avisos < 50:
-                can.showPage()
-                y_avisos = 750
-            can.drawString(36, y_avisos, line)
-            y_avisos -= 18
+        monto_letras_lines = simpleSplit(monto_letras, "Carlito", 9, 350)
+        y_letras = y_totales
+        for line in monto_letras_lines:
+            can.drawString(36, y_letras, line)
+            y_letras -= 10
+
+        y_totales -= max(12, len(monto_letras_lines) * 10)
+
+        # === PAGO ===
+        can.setFont("Carlito", 10)
+        can.drawString(400, y_totales, "MÉTODO DE PAGO:")
+        can.drawRightString(570, y_totales, f"{cobro['metodo_pago']}")
+        y_totales -= 12
+
+        # En efectivo siempre se muestra lo recibido y el cambio
+        if cobro['metodo_pago'] == 'EFECTIVO':
+            monto_recibido = cobro.get('monto_recibido')
+            cambio_pago = cobro.get('cambio')
+            # Si no hay monto recibido registrado, se pagó exacto
+            if not monto_recibido or float(monto_recibido) <= 0:
+                monto_recibido = total_extra
+                cambio_pago = 0
+
+            can.drawString(400, y_totales, "MONTO RECIBIDO:")
+            can.drawRightString(570, y_totales, f"${float(monto_recibido):.2f}")
+            y_totales -= 12
+
+            can.drawString(400, y_totales, "CAMBIO:")
+            cambio_valor = float(cambio_pago) if cambio_pago is not None else 0.0
+            can.drawRightString(570, y_totales, f"${cambio_valor:.2f}")
+            y_totales -= 12
+
+        # === OBSERVACIONES ===
+        if obs_lines:
+            y_totales -= 4
+            can.setFont("Carlito", 10)
+            for line in obs_lines:
+                can.drawString(36, y_totales, line)
+                y_totales -= 13
+
+        # === AVISOS IMPORTANTES PARA EL CLIENTE ===
+        y_avisos = y_totales - 6
+
+        # Línea separadora para los avisos
+        can.line(28, y_avisos + 16, 585, y_avisos + 16)
+        y_avisos -= 5
+
+        # IMPORTANTE en texto corrido
+        y_avisos = dibujar_importante(can, y_avisos + 8)
+
+        # === FIRMA DEL USUARIO ===
+        can.setFont("Carlito", 10)
+        can.line(28, y_avisos, 218, y_avisos)
+        y_avisos -= 15
+
+        can.drawString(28, y_avisos, f"ATENDIDO POR: {usuario_nombre}")
+
+        can.restoreState()
 
     can.save()
     packet.seek(0)
 
-    # --- COMBINAR CON LA PLANTILLA PERSONALIZADA O BASE ---
+    # --- COMBINAR CON LA PLANTILLA DE LA SUCURSAL ---
+    # Media carta: plantilla_prefactura; hoja completa: plantilla_renta
     try:
-        plantilla_path = None
-        if plantilla_renta:
-            plantilla_path = os.path.join(current_app.root_path, plantilla_renta)
+        plantilla_path = plantilla_media_carta
+        if not plantilla_path and plantillas.get('plantilla_renta'):
+            plantilla_path = os.path.join(current_app.root_path, plantillas['plantilla_renta'])
             if not os.path.exists(plantilla_path):
                 plantilla_path = None
         if not plantilla_path:
