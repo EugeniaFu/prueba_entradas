@@ -569,10 +569,6 @@ def generar_pdf_salida_interna(folio):
             if conn2:
                 conn2.close()
 
-        # Ya no se necesita la conexión principal (los datos de la salida y sus
-        # productos ya se leyeron) — cerrarla aquí evita dejarla abierta
-        # mientras se arma el PDF, que es lo que agotaba las conexiones de
-        # MySQL y tumbaba el sistema completo.
         cursor.close()
         conn.close()
         cursor = None
@@ -602,14 +598,14 @@ def generar_pdf_salida_interna(folio):
         # Fecha y hora de emisión
         c.setFont("Carlito", 12)
         fecha_emision = format_datetime_local(salida_datos['fecha_salida'], '%d/%m/%Y - %H:%M:%S')
-        c.drawRightString(575, 715, f"{fecha_emision}")
+        c.drawRightString(575, 710, f"{fecha_emision}")
 
         # === DATOS PRINCIPALES ===
         c.setFont("Courier-Bold", 23)
-        c.drawString(496, 732, "SALIDA")
+        c.drawString(496, 725, "SALIDA")
 
         c.setFont("Courier-Bold", 15)
-        c.drawString(36, 715, "SALIDA INTERNA")
+        c.drawString(36, 710, "SALIDA INTERNA")
 
         # Datos del responsable y sucursal
         c.setFont("Carlito", 10)
@@ -617,22 +613,10 @@ def generar_pdf_salida_interna(folio):
 
         # Responsable y fecha en la misma línea
         c.drawString(36, 680, f"RESPONSABLE: {salida_datos['responsable_entrega'].upper()}")
-        c.drawString(350, 680, f"FECHA: {format_datetime_local(salida_datos['fecha_salida'], '%d/%m/%Y %H:%M')}")
 
-        # Observaciones si existen
-        if salida_datos['observaciones']:
-            observaciones_texto = f"OBSERVACIONES: {salida_datos['observaciones'].upper()}"
-            from reportlab.lib.utils import simpleSplit
-            obs_lines = simpleSplit(observaciones_texto, "Carlito", 10, 530)
-            y_obs = 665
-            for line in obs_lines:
-                c.drawString(36, y_obs, line)
-                y_obs -= 12
-            y_position = y_obs - 10
-        else:
-            y_position = 650
+        y_position = 660
 
-        # DATOS DE PIEZAS 
+        # DATOS DE PIEZAS
         # Texto descriptivo antes de la tabla
         c.setFont("Carlito", 10)
         c.drawString(36, y_position, "RECIBO DE ANDAMIOS COLOSIO")
@@ -644,7 +628,6 @@ def generar_pdf_salida_interna(folio):
         c.setFont("Helvetica-Bold", 9)
         c.drawString(36, y_position + 5, "CANT. (PIEZAS)")
         c.drawString(150, y_position + 5, "DESCRIPCIÓN")
-        c.drawString(400, y_position + 5, "CATEGORÍA")
         y_position -= 15
 
         c.setFont("Carlito", 10)
@@ -658,16 +641,24 @@ def generar_pdf_salida_interna(folio):
                 
             c.drawString(70, y_position + 5, str(producto['cantidad']))
             c.drawString(150, y_position + 5, producto['nombre_pieza'].upper())
-            c.drawString(400, y_position + 5, (producto['categoria'] or '').upper())
             y_position -= 13
-            total_piezas += producto['cantidad']
 
         y_position -= 5
 
-        # Total de piezas
-        c.setFont("Helvetica-Bold", 9)
-        c.drawString(36, y_position, f"TOTAL DE PIEZAS: {total_piezas}")
-        y_position -= 20
+        # === OBSERVACIONES (si existen)===
+        if salida_datos['observaciones']:
+            observaciones_texto = f"OBSERVACIONES: {salida_datos['observaciones'].upper()}"
+            from reportlab.lib.utils import simpleSplit
+            obs_lines = simpleSplit(observaciones_texto, "Carlito", 10, 530)
+            c.setFont("Carlito", 10)
+            for line in obs_lines:
+                if y_position < 100:
+                    c.showPage()
+                    c.setFont("Carlito", 10)
+                    y_position = page_height - 60
+                c.drawString(36, y_position, line)
+                y_position -= 12
+            y_position -= 10
 
         # === TÉRMINOS Y CONDICIONES ===
         c.setFont("Carlito", 11)
@@ -789,10 +780,7 @@ def generar_pdf_salida_interna(folio):
 @requiere_sesion()
 @requiere_permiso('ver_salidas_internas')
 def generar_pdf_entrada_interna(entrada_id):
-    """
-    Generar PDF de nota de entrada para una visita/entrada específica de una salida
-    interna (puede haber varias entradas para la misma salida, cada una con su PDF).
-    """
+
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
 
@@ -817,7 +805,7 @@ def generar_pdf_entrada_interna(entrada_id):
 
         # Piezas recibidas/perdidas en esta visita
         cursor.execute("""
-            SELECT sied.cantidad_recibida, sied.cantidad_perdida, p.nombre_pieza, p.categoria
+            SELECT sied.cantidad_recibida, sied.cantidad_perdida, p.nombre_pieza
             FROM salidas_internas_entradas_detalle sied
             JOIN piezas p ON sied.id_pieza = p.id_pieza
             WHERE sied.entrada_id = %s
@@ -886,34 +874,20 @@ def generar_pdf_entrada_interna(entrada_id):
         # Fecha y hora de entrada
         c.setFont("Carlito", 12)
         fecha_entrada = format_datetime_local(entrada['fecha'], '%d/%m/%Y - %H:%M:%S')
-        c.drawRightString(575, 715, f"{fecha_entrada}")
+        c.drawRightString(575, 710, f"{fecha_entrada}")
 
         # === DATOS PRINCIPALES ===
         c.setFont("Courier-Bold", 23)
-        c.drawString(480, 732, "ENTRADA")
+        c.drawString(480, 725, "ENTRADA")
 
         c.setFont("Courier-Bold", 15)
-        c.drawString(36, 715, "SALIDA INTERNA")
+        c.drawString(36, 710, "ENTRADA INTERNA")
 
         # Datos de la sucursal y responsable
         c.setFont("Carlito", 10)
         c.drawString(36, 695, f"SUCURSAL: {entrada['sucursal_nombre'].upper()}")
 
-        # Fecha de retorno
-        c.drawString(36, 680, f"FECHA DE RETORNO: {format_datetime_local(entrada['fecha'], '%d/%m/%Y %H:%M')}")
-
-        # Observaciones si existen
-        if entrada['observaciones']:
-            observaciones_texto = f"OBSERVACIONES: {entrada['observaciones'].upper()}"
-            from reportlab.lib.utils import simpleSplit
-            obs_lines = simpleSplit(observaciones_texto, "Carlito", 10, 530)
-            y_obs = 665
-            for line in obs_lines:
-                c.drawString(36, y_obs, line)
-                y_obs -= 12
-            y_position = y_obs - 10
-        else:
-            y_position = 650
+        y_position = 680
 
         # DATOS DE PIEZAS
         # Texto descriptivo antes de la tabla
@@ -923,17 +897,15 @@ def generar_pdf_entrada_interna(entrada_id):
         c.drawString(36, y_position, "EL SIGUIENTE EQUIPO:")
         y_position -= 25
 
-        # Encabezado de tabla (con columnas de recibido/baja)
+        # Encabezado de tabla (cantidad total y cuántas se recibieron / dieron de baja)
         c.setFont("Helvetica-Bold", 9)
+        c.drawString(36, y_position + 5, "CANT. (PIEZAS)")
         c.drawString(150, y_position + 5, "DESCRIPCIÓN")
-        c.drawString(380, y_position + 5, "CATEGORÍA")
         c.drawString(460, y_position + 5, "RECIBIDO")
         c.drawString(520, y_position + 5, "BAJA")
         y_position -= 15
 
         c.setFont("Carlito", 10)
-        total_recibido = 0
-        total_perdido = 0
         for pieza in piezas:
             # Verificar si necesitamos nueva página
             if y_position < 200:
@@ -941,20 +913,29 @@ def generar_pdf_entrada_interna(entrada_id):
                 c.setFont("Carlito", 10)
                 y_position = page_height - 60
 
+            cantidad = (pieza['cantidad_recibida'] or 0) + (pieza['cantidad_perdida'] or 0)
+            c.drawString(70, y_position + 5, str(cantidad))
             c.drawString(150, y_position + 5, pieza['nombre_pieza'].upper())
-            c.drawString(380, y_position + 5, (pieza['categoria'] or '').upper())
             c.drawString(470, y_position + 5, str(pieza['cantidad_recibida']))
             c.drawString(530, y_position + 5, str(pieza['cantidad_perdida']))
             y_position -= 13
-            total_recibido += pieza['cantidad_recibida']
-            total_perdido += pieza['cantidad_perdida']
 
-        y_position -= 5
+        y_position -= 10
 
-        # Totales
-        c.setFont("Helvetica-Bold", 9)
-        c.drawString(36, y_position, f"TOTAL RECIBIDO: {total_recibido}    TOTAL DADO DE BAJA: {total_perdido}")
-        y_position -= 20
+        # === OBSERVACIONES (si existen): debajo de las piezas, antes del aviso ===
+        if entrada['observaciones']:
+            observaciones_texto = f"OBSERVACIONES: {entrada['observaciones'].upper()}"
+            from reportlab.lib.utils import simpleSplit
+            obs_lines = simpleSplit(observaciones_texto, "Carlito", 10, 530)
+            c.setFont("Carlito", 10)
+            for line in obs_lines:
+                if y_position < 100:
+                    c.showPage()
+                    c.setFont("Carlito", 10)
+                    y_position = page_height - 60
+                c.drawString(36, y_position, line)
+                y_position -= 12
+            y_position -= 10
 
         # === PIE DE NOTA ===
 
