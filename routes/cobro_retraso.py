@@ -15,7 +15,8 @@ from utils.decorators import requiere_sesion, requiere_permiso
 from routes.caja import registrar_movimiento_automatico
 from routes.sucursales import asegurar_columna_plantilla_prefactura
 # Funciones del PDF de prefactura, para que el cobro por retraso salga con el mismo diseño
-from routes.prefactura import dibujar_renglon_datos, dibujar_importante, preparar_media_carta
+from routes.prefactura import (dibujar_renglon_datos, dibujar_importante, preparar_media_carta,
+                               ENCABEZADO_MEDIA_CARTA, ENCABEZADO_HOJA_COMPLETA)
 import os
 
 
@@ -412,14 +413,15 @@ def generar_pdf_cobro_retraso(cobro_retraso_id):
 
     for desplazamiento in desplazamientos:
         can.saveState()
+        enc = ENCABEZADO_MEDIA_CARTA if plantilla_media_carta else ENCABEZADO_HOJA_COMPLETA
         can.translate(0, desplazamiento)
 
         # === TÍTULO PRINCIPAL ===
         can.setFont("Courier-Bold", 15)
-        can.drawString(490, 728, "PREFACTURA")
+        can.drawString(490, enc['titulo'], "PREFACTURA")
 
         # === DATOS DEL CLIENTE ===
-        y_cliente = 717
+        y_cliente = enc['cliente']
         can.setFont("Carlito", 10)
 
         # Código y nombre del cliente
@@ -465,12 +467,12 @@ def generar_pdf_cobro_retraso(cobro_retraso_id):
         # === FECHA Y HORA DE EMISIÓN ===
         can.setFont("Carlito", 12)
         fecha_emision = cobro['fecha']
-        can.drawRightString(575, 715, f"{fecha_emision.strftime('%d/%m/%Y - %H:%M:%S')}")
+        can.drawRightString(575, enc['fecha'], f"{fecha_emision.strftime('%d/%m/%Y - %H:%M:%S')}")
 
         # Folio (usar el folio guardado en la BD)
         can.setFont("Courier-Bold", 20)
         folio_consecutivo = cobro['folio']
-        can.drawRightString(575, 690, f"#{str(folio_consecutivo).zfill(4)}")
+        can.drawRightString(575, enc['folio'], f"#{str(folio_consecutivo).zfill(4)}")
 
         # === TABLA DE PRODUCTOS ===
         y_tabla = y_cliente - 5

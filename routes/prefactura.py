@@ -703,6 +703,13 @@ DISTANCIA_ENTRE_MEMBRETES = 380
 # en hoja completa la nota se baja un poco para que no lo tape.
 AJUSTE_HOJA_COMPLETA = 18
 
+# Posiciones del encabezado (título PREFACTURA, datos del cliente, fecha y folio).
+# El membrete de media carta y el de hoja completa no miden lo mismo,
+# por eso cada formato tiene sus propias medidas. Las usan todas las notas
+# con diseño de prefactura (prefactura, combinado, retraso y cobro extra).
+ENCABEZADO_MEDIA_CARTA = {'titulo': 728, 'cliente': 717, 'fecha': 715, 'folio': 690}
+ENCABEZADO_HOJA_COMPLETA = {'titulo': 741, 'cliente': 727, 'fecha': 727, 'folio': 690}
+
 
 def preparar_media_carta(plantilla_prefactura, cabe_en_media_carta):
     # Devuelve (plantilla de media carta o None, desplazamientos de cada nota).
@@ -1215,17 +1222,18 @@ def generar_pdf_prefactura(prefactura_id):
 
     for desplazamiento in desplazamientos:
         can.saveState()
+        enc = ENCABEZADO_MEDIA_CARTA if plantilla_media_carta else ENCABEZADO_HOJA_COMPLETA
         can.translate(0, desplazamiento)
 
         # === INFORMACIÓN DEL CLIENTE ===
     
         # === TÍTULO PRINCIPAL ===
         can.setFont("Courier-Bold", 15)
-        can.drawString(490, 741, "PREFACTURA")
+        can.drawString(490, enc['titulo'], "PREFACTURA")
     
     
         # === DATOS DEL CLIENTE (ANIDADOS) ===
-        y_cliente = 727
+        y_cliente = enc['cliente']
     
         can.setFont("Carlito", 10)
     
@@ -1274,12 +1282,12 @@ def generar_pdf_prefactura(prefactura_id):
         can.setFont("Carlito", 12)
     
         fecha_emision = prefactura['fecha_emision']
-        can.drawRightString(575, 727, f"{fecha_emision.strftime('%d/%m/%Y - %H:%M:%S')}")
+        can.drawRightString(575, enc['fecha'], f"{fecha_emision.strftime('%d/%m/%Y - %H:%M:%S')}")
     
         # Folio (usar el folio guardado en la BD)
         can.setFont("Courier-Bold", 20)
         folio_consecutivo = prefactura['folio']  # Usar el folio guardado
-        can.drawRightString(575, 690, f"#{str(folio_consecutivo).zfill(4)}")
+        can.drawRightString(575, enc['folio'], f"#{str(folio_consecutivo).zfill(4)}")
 
         # === TABLA DE PRODUCTOS ===
     
@@ -1632,12 +1640,13 @@ def generar_pdf_combinado(sucursal_id, folio):
 
     for desplazamiento in desplazamientos:
         can.saveState()
+        enc = ENCABEZADO_MEDIA_CARTA if plantilla_media_carta else ENCABEZADO_HOJA_COMPLETA
         can.translate(0, desplazamiento)
 
         can.setFont("Courier-Bold", 15)
-        can.drawString(490, 728, "PREFACTURA")
+        can.drawString(490, enc['titulo'], "PREFACTURA")
 
-        y_cliente = 717
+        y_cliente = enc['cliente']
         can.setFont("Carlito", 10)
         can.drawString(36, y_cliente, f"CLIENTE: {pref['codigo_cliente']} - {pref['cliente_nombre'].upper()}")
         y_cliente -= 13
@@ -1670,9 +1679,9 @@ def generar_pdf_combinado(sucursal_id, folio):
         y_cliente -= 20
 
         can.setFont("Carlito", 12)
-        can.drawRightString(575, 715, f"{pref['fecha_emision'].strftime('%d/%m/%Y - %H:%M:%S')}")
+        can.drawRightString(575, enc['fecha'], f"{pref['fecha_emision'].strftime('%d/%m/%Y - %H:%M:%S')}")
         can.setFont("Courier-Bold", 20)
-        can.drawRightString(575, 690, f"#{str(folio).zfill(4)}")
+        can.drawRightString(575, enc['folio'], f"#{str(folio).zfill(4)}")
 
         # Tabla de productos
         y_tabla = y_cliente - 5
