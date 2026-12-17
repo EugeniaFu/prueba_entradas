@@ -251,19 +251,19 @@ def generar_pdf_cotizacion_buffer(cotizacion_id):
     
     # === INFORMACIÓN DE LA EMPRESA (PARTE SUPERIOR) ===
     can.setFont("Helvetica-Bold", 12)
-    can.drawString(25, 719, "COTIZACIÓN DE RENTA DE ANDAMIOS Y EQUIPO LIGERO")
+    can.drawString(25, 711, "COTIZACIÓN DE RENTA DE ANDAMIOS Y EQUIPO LIGERO")
     
     
     # Fecha y folio (lado derecho)
     # Una sola línea con formato completo
     can.setFont("Carlito", 10)
-    can.drawString(482, 720, f"{cotizacion['fecha_creacion_local'].strftime('%d/%m/%Y - %H:%M:%S')}")
+    can.drawString(482, 713, f"{cotizacion['fecha_creacion_local'].strftime('%d/%m/%Y - %H:%M:%S')}")
     
     
     can.setFont("Helvetica-Bold", 12)
     texto_cotizacion = f"COTIZACIÓN #{cotizacion['numero_cotizacion']}"
     x_cot = 420
-    y_cot = 700
+    y_cot = 698
     #ancho_texto = can.stringWidth(texto_cotizacion, "Helvetica-Bold", 12)
     #alto_resaltado = 16  # Alto del resaltado
     # Dibujar rectángulo amarillo como subrayado
