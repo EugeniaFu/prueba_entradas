@@ -1,7 +1,9 @@
 # Front Controller - Punto de entrada principal del sistema
-from flask import Flask, render_template, redirect, url_for
+from flask import Flask, render_template, redirect, url_for, session, request, jsonify
 from flask_mail import Mail
 import os
+
+from utils.mantenimiento import mantenimiento_activo
 
 # Traer la configuración desde otro archivo
 from config import config
@@ -101,6 +103,28 @@ def create_app(config_name='default'):
     @app.route('/')
     def home():
         return redirect(url_for('login.login'))
+
+    # ----------------------------------------------------
+    # Modo mantenimiento
+    # Mientras exista el archivo MANTENIMIENTO.on en la raíz
+    # del proyecto, solo los administradores (rol_id=2) pueden
+    # usar el sistema; todos los demás ven la pantalla de
+    # mantenimiento. Se activa/desactiva creando o borrando ese
+    # archivo, sin reiniciar la app.
+    # ----------------------------------------------------
+    @app.before_request
+    def bloquear_por_mantenimiento():
+        if request.endpoint == 'static' or request.path.startswith('/static/'):
+            return None
+        if not mantenimiento_activo(app):
+            return None
+        if session.get('rol_id') == 2:
+            return None
+        if request.endpoint in ('login.login', 'login.check_email', 'login.recover', 'login.reset_password'):
+            return None
+        if request.is_json or request.headers.get('Content-Type') == 'application/json':
+            return jsonify({'success': False, 'error': 'Sistema en mantenimiento. Intenta más tarde.'}), 503
+        return render_template('mantenimiento.html'), 503
     
     # Devolver la aplicación ya armada
     
