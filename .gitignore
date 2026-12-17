@@ -1,3 +1,7 @@
+# Plantillas PDF subidas por sucursal (se suben/reemplazan desde la app en cada entorno,
+# no son parte del código; base.pdf y cotizacion.pdf si se versionan porque son el fallback genérico)
+static/notas/sucursal_*.pdf
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
