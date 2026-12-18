@@ -351,13 +351,14 @@ class RentasService:
             conn.start_transaction()
 
             # Obtener fecha_salida actual para calcular días
-            cursor.execute("SELECT fecha_salida, costo_traslado FROM rentas WHERE id = %s", (renta_id,))
+            cursor.execute("SELECT fecha_salida, costo_traslado, renta_asociada_id FROM rentas WHERE id = %s", (renta_id,))
             fila = cursor.fetchone()
             if not fila:
                 raise ValueError("Renta no encontrada")
 
             fecha_salida = fila[0]
             costo_traslado = float(fila[1] or 0)
+            es_renovacion = fila[2] is not None
 
             if not fecha_salida:
                 raise ValueError("Fecha de salida no definida para esta renta")
@@ -371,32 +372,37 @@ class RentasService:
             cursor.execute("UPDATE rentas SET fecha_entrada = %s WHERE id = %s", (nueva_fecha_obj, renta_id))
 
             # Obtener detalles con id_producto para recalcular precios
-            cursor.execute("SELECT id, id_producto, cantidad FROM renta_detalle WHERE renta_id = %s", (renta_id,))
+            cursor.execute("SELECT id, id_producto, cantidad, costo_unitario FROM renta_detalle WHERE renta_id = %s", (renta_id,))
             detalles = cursor.fetchall()
 
             total = 0
             for detalle in detalles:
-                detalle_id, prod_id, cantidad = detalle
-                
-                # Obtener precios del producto
-                cursor.execute("SELECT precio_dia, precio_14_dias, precio_29_dias, precio_30_dias FROM producto_precios WHERE id_producto = %s", (prod_id,))
-                precios = cursor.fetchone()
-                cursor.execute("SELECT precio_unico FROM productos WHERE id_producto = %s", (prod_id,))
-                precio_unico_row = cursor.fetchone()
-                precio_unico = precio_unico_row[0] if precio_unico_row else 0
+                detalle_id, prod_id, cantidad, costo_unitario_actual = detalle
 
-                # Recalcular precio según días (misma lógica que crear_nueva_renta)
-                if precio_unico == 1:
-                    costo_unitario = float(precios[0])
+                if es_renovacion:
+                    # Una renovación nunca se retarifica: conserva el precio
+                    # unitario con el que salió (heredado de su antecesora).
+                    costo_unitario = float(costo_unitario_actual)
                 else:
-                    if dias_renta <= 2:
+                    # Obtener precios del producto
+                    cursor.execute("SELECT precio_dia, precio_14_dias, precio_29_dias, precio_30_dias FROM producto_precios WHERE id_producto = %s", (prod_id,))
+                    precios = cursor.fetchone()
+                    cursor.execute("SELECT precio_unico FROM productos WHERE id_producto = %s", (prod_id,))
+                    precio_unico_row = cursor.fetchone()
+                    precio_unico = precio_unico_row[0] if precio_unico_row else 0
+
+                    # Recalcular precio según días (misma lógica que crear_nueva_renta)
+                    if precio_unico == 1:
                         costo_unitario = float(precios[0])
-                    elif dias_renta <= 14:
-                        costo_unitario = float(precios[1])
-                    elif dias_renta <= 29:
-                        costo_unitario = float(precios[2])
                     else:
-                        costo_unitario = float(precios[3])
+                        if dias_renta <= 2:
+                            costo_unitario = float(precios[0])
+                        elif dias_renta <= 14:
+                            costo_unitario = float(precios[1])
+                        elif dias_renta <= 29:
+                            costo_unitario = float(precios[2])
+                        else:
+                            costo_unitario = float(precios[3])
 
                 subtotal = cantidad * dias_renta * costo_unitario
                 cursor.execute("""
